@@ -24,6 +24,7 @@ mod tests;
 
 /// A client request.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Request {
     /// Chosen by the client, echoed in the [`Response`].
     pub id: u64,
@@ -33,6 +34,7 @@ pub struct Request {
 
 /// The daemon's answer to one [`Request`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Response {
     /// The request's id.
     pub id: u64,
@@ -42,6 +44,7 @@ pub struct Response {
 
 /// What a client asks the daemon to do.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type")]
 pub enum RequestBody {
     /// Current state → [`ResponseBody::Status`].
@@ -112,6 +115,7 @@ pub enum RequestBody {
 
 /// Result of a request.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type")]
 pub enum ResponseBody {
     /// Done, nothing to report.
@@ -142,6 +146,7 @@ pub enum ResponseBody {
 
 /// Something that happened in the daemon, pushed to subscribed clients.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type")]
 pub enum Event {
     /// The daemon's status changed.
@@ -181,6 +186,7 @@ pub enum Event {
 
 /// Daemon status.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Status {
     /// This device.
     pub device: DeviceId,
@@ -200,6 +206,7 @@ pub struct Status {
 
 /// The session a daemon is in.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SessionInfo {
     /// Session id.
     pub id: SessionId,
@@ -215,6 +222,7 @@ pub struct SessionInfo {
 
 /// A session advertised on the LAN.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LanSession {
     /// The hosting device; join with [`JoinTarget::Lan`].
     pub host: DeviceId,
@@ -226,6 +234,7 @@ pub struct LanSession {
 
 /// Current network path to a peer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PeerPath {
     /// The peer.
     pub peer: DeviceId,
@@ -237,6 +246,7 @@ pub struct PeerPath {
 
 /// Which session to join.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type")]
 pub enum JoinTarget {
     /// A session found on the LAN, by its host.
@@ -253,6 +263,7 @@ pub enum JoinTarget {
 
 /// Join policy as a client enters it; the daemon hashes the password.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct HostPolicy {
     /// Unknown devices wait for approval.
     pub approval: bool,
@@ -264,6 +275,7 @@ pub struct HostPolicy {
 
 /// Whether a remote device may control this PC.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum PermissionLevel {
     /// Always allowed.
@@ -277,6 +289,7 @@ pub enum PermissionLevel {
 
 /// Answer to a [`Event::ControlRequest`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum ControlAnswer {
     /// Allow this time only.
@@ -289,6 +302,7 @@ pub enum ControlAnswer {
 
 /// A password. Serializes as a plain string; `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct Secret(pub String);
 

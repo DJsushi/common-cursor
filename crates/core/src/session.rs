@@ -30,9 +30,10 @@ mod tests;
 /// How long an invite ticket's secret stays valid by default.
 pub const DEFAULT_TICKET_TTL: Duration = Duration::from_mins(10);
 
-/// Random 128-bit session id. `Display` is lowercase hex (used in file names).
+/// Random 128-bit session id. `Display` and JSON are lowercase hex (`Display` names its file).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct SessionId(pub [u8; 16]);
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "string"))]
+pub struct SessionId(#[serde(with = "crate::hex")] pub [u8; 16]);
 
 impl fmt::Display for SessionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -75,6 +76,7 @@ impl fmt::Debug for JoinAuth {
 
 /// A device in the session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Member {
     /// The device.
     pub device: DeviceId,
@@ -88,6 +90,7 @@ pub struct Member {
 
 /// A join request waiting for the host's decision.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct JoinRequest {
     /// Id the host approves or denies by.
     pub id: u64,

@@ -14,6 +14,7 @@
 mod event;
 mod geometry;
 mod ghost;
+mod hex;
 mod id;
 
 pub mod floor;

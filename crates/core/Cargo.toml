@@ -10,6 +10,11 @@ argon2.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[features]
+# TypeScript bindings for the types the IPC exposes (used by `cc-ipc/ts`).
+ts = ["dep:ts-rs"]
 
 [dev-dependencies]
 serde_json.workspace = true

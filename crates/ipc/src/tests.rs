@@ -258,3 +258,18 @@ fn secrets_are_not_debug_printed() {
 fn json<T: Serialize>(value: &T) -> String {
     serde_json::to_string(value).unwrap()
 }
+
+/// Writes the TypeScript bindings the UI imports to `ui/src/ipc/` (only with `--features ts`;
+/// `scripts/check.sh` enables it, so the bindings never go stale). `u64` ids map to `number`:
+/// they are counters far below 2^53.
+#[cfg(feature = "ts")]
+#[test]
+fn export_typescript_bindings() {
+    use ts_rs::{Config, TS};
+    let cfg = Config::new()
+        .with_large_int("number")
+        .with_out_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/src/ipc"));
+    Request::export_all(&cfg).unwrap();
+    Response::export_all(&cfg).unwrap();
+    Event::export_all(&cfg).unwrap();
+}

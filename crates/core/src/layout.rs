@@ -29,6 +29,7 @@ const CROSS_STEPS: u8 = 3;
 /// One device's screens. `monitors` are in the device's own logical coordinates
 /// (as reported by its Platform); `origin` places that coordinate space on the canvas.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DeviceScreens {
     /// The device.
     pub device: DeviceId,
@@ -52,6 +53,7 @@ impl DeviceScreens {
 
 /// The canvas of a session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Layout {
     /// Bumped on every change; layout edits name the version they were based on.
     pub version: u64,

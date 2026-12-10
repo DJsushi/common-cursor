@@ -6,8 +6,6 @@
 
 use std::fmt;
 
-use serde::de::Error as _;
-use serde::ser::Error as _;
 use serde::{Deserialize, Serialize};
 
 /// 32-byte Ed25519 public key of a device (= its iroh `EndpointId`).
@@ -21,60 +19,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// Serde writes a 64-char lowercase hex string in human-readable formats (JSON) and the raw
 /// bytes in binary ones (postcard). JSON also accepts the older 32-number array.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct DeviceId(pub [u8; 32]);
-
-impl Serialize for DeviceId {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        if s.is_human_readable() {
-            let mut hex = String::with_capacity(64);
-            for b in self.0 {
-                fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"))
-                    .map_err(S::Error::custom)?;
-            }
-            s.serialize_str(&hex)
-        } else {
-            self.0.serialize(s)
-        }
-    }
-}
-
-/// JSON forms accepted for a [`DeviceId`].
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Repr {
-    /// 64 hex characters (current form).
-    Hex(String),
-    /// 32-number array (older form).
-    Bytes([u8; 32]),
-}
-
-impl<'de> Deserialize<'de> for DeviceId {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        if !d.is_human_readable() {
-            return <[u8; 32]>::deserialize(d).map(Self);
-        }
-        match Repr::deserialize(d)? {
-            Repr::Bytes(b) => Ok(Self(b)),
-            Repr::Hex(h) => parse_hex(&h)
-                .map(Self)
-                .ok_or_else(|| D::Error::custom("device id must be 64 hex characters")),
-        }
-    }
-}
-
-/// 64 hex characters to 32 bytes.
-fn parse_hex(h: &str) -> Option<[u8; 32]> {
-    let h = h.as_bytes();
-    if h.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (o, pair) in out.iter_mut().zip(h.as_chunks::<2>().0) {
-        *o = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(out)
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "string"))]
+pub struct DeviceId(#[serde(with = "crate::hex")] pub [u8; 32]);
 
 /// z-base-32 alphabet (human-oriented base32, also used by iroh for short ids).
 const ZBASE32: &[u8; 32] = b"ybndrfg8ejkmcpqxot1uwisza345h769";

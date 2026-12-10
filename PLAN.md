@@ -35,7 +35,7 @@ Agent budget: 6 spawned (5 + the 1 extra); none left.
 ### Next step
 - M1 build is complete: Agents 1–6 done and committed, `check.sh` and `nix flake check` green.
 - After M1 (orchestrator, no agent): daemon auto-rejoin, `DeviceId` as hex in JSON (§5.1).
-- M2–M4 are planned in §16 (rapid mode). Next: orchestrator does the M2 inline prep (§16.2: ts-rs bindings), then spawns the M2 UI agent.
+- M2–M4 are planned in §16 (rapid mode). M2 inline prep done: ts-rs bindings in `ui/src/ipc/` (feature `ts`), `SessionId` hex too. Next: M2 UI agent (Sonnet).
 - Remaining is manual: try the real cursor crossing on hardware (`probe capture`, `probe inject`), the
   interactive `nix run .#vms` GUI, relays, and ghosts with two senders (see "Known facts").
 
@@ -104,7 +104,9 @@ crates/
   platform-wayland/           # Wayland Platform impl. M1: KDE/GNOME portals (InputCapture,
                               #   RemoteDesktop + libei). M4 adds wlroots in this crate.
   overlay/                    # cc-overlay: ghost cursor overlay. M1: Wayland layer-shell.
-# later: crates/platform-windows, crates/platform-macos, crates/server, ui/ (Tauri)
+ui/                           # M2: Tauri 2 + Vue 3 app. `ui/src-tauri` is a workspace member;
+                              #   `ui/src/ipc/` holds the ts-rs bindings (`check.sh` regenerates them).
+# later: crates/platform-windows, crates/platform-macos, crates/server
 ```
 
 Dependency rules (enforced by review, keep them):
@@ -112,6 +114,7 @@ Dependency rules (enforced by review, keep them):
 - Platform crates and `cc-overlay` depend only on `cc-core` (+ OS crates).
 - `cc-net` and `cc-ipc` never depend on platform crates.
 - Only `cc-daemon` knows about everything; `cli` depends on `cc-daemon` and `cc-ipc`.
+- `ui/src-tauri` depends only on `cc-ipc` and `cc-core`, never on `cc-daemon`.
 
 ### 3.2 Processes and threads
 
@@ -158,8 +161,10 @@ Logging: `tracing`.
 ```rust
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DeviceId(pub [u8; 32]);          // Display: z-base-32 short form, like iroh
-// Serde: 64-char lowercase hex string in human-readable formats (JSON: IPC, session files),
-// raw 32 bytes in binary ones (postcard wire). JSON also accepts the old 32-number array.
+// Serde (shared `hex` helper, also used by `SessionId`): lowercase hex string in human-readable
+// formats (JSON: IPC, session files, TS `string`),
+// raw bytes in binary ones (postcard wire). JSON also accepts the old number-array form.
+// Feature `ts`: `ts-rs` derives for every type the IPC exposes (§9).
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Point { pub x: f64, pub y: f64 }
@@ -627,7 +632,7 @@ types with tests:
 
 ### 16.4 M4 — More platforms (2–3 agents)
 
-Open question for the user before M4: which Windows/macOS machines exist for testing? This
+As of 2026-12-10 the user has no Windows or macOS machine; revisit before M4. This
 machine can cross-check Windows (`--target x86_64-pc-windows-gnu`), but it cannot build or test macOS.
 
 - **wlroots/Hyprland · Sonnet.** In `crates/platform-wayland`:

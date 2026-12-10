@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// A position in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Point {
     /// Horizontal coordinate, growing to the right.
     pub x: f64,
@@ -24,6 +25,7 @@ impl Point {
 /// Containment is half-open: a rect covers `x..x + w` and `y..y + h`, so two rects that share an
 /// edge do not overlap.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Rect {
     /// Left edge.
     pub x: f64,

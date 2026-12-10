@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 if [ "$#" -gt 0 ]; then scope=("$@"); fmt_scope=("$@"); else scope=(--workspace); fmt_scope=(--all); fi
 
 cargo fmt "${fmt_scope[@]}" --check
-cargo clippy "${scope[@]}" --all-targets -- -D warnings
-cargo test "${scope[@]}"
+cargo clippy "${scope[@]}" --all-targets --all-features -- -D warnings
+# --all-features also regenerates the UI's TypeScript IPC bindings (cc-ipc `ts`).
+cargo test "${scope[@]}" --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc "${scope[@]}" --no-deps
