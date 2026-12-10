@@ -37,6 +37,7 @@ Agent budget: 6 spawned (5 + the 1 extra); none left.
 - After M1 (orchestrator, no agent): daemon auto-rejoin, `DeviceId` as hex in JSON (§5.1).
 - M2 done: prep `f60df0f`, UI agent (Sonnet) `2b4dcd7` + `0c968e2`, orchestrator fix: `Status.permissions` so the UI shows real levels. `check.sh`, `nix build .#ui` and `nix flake check` green. Only compiled, never looked at: every view, the tray, the styling. Run it with `nix run .#ui`.
 - M3 done: core `b04c7b8` (orchestrator), agent (Opus) `ac903ce` `81e0939` `b0f72ca` `8ad2608` `a82b214`. `check.sh` and `nix flake check` green (Plasma smoke test + headless `checks.server` VM). Only compiled: embedded relay server (`[relay_server]`), UI create-on-server form and presets panel.
+- Published 2026-12-10: public repo https://github.com/DJsushi/common-cursor (`master`), MIT OR Apache-2.0. `cargo install --locked --git … common-cursor` verified from GitHub. No CI yet.
 - Next: M4 (§16.4), on hold until the user has Windows/macOS machines (stopped here as asked, 2026-12-10). wlroots/Hyprland could go first: it needs no extra hardware.
 - M4: the user has no Windows or macOS machine yet (2026-12-10).
 - Remaining is manual: try the real cursor crossing on hardware (`probe capture`, `probe inject`), the
