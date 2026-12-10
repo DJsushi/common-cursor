@@ -37,8 +37,12 @@ Agent budget: 5 of 5 spawned; 1 extra allowed for a cross-crate fix (unused).
   (`flake.nix`, `README.md`, maybe small fixes). Do not respawn blindly. Review the diff, run
   `nix develop -c scripts/check.sh`, then finish by hand or spawn one Sonnet agent with its §13
   task plus "continue from the working tree".
-- After Agent 5: run `nix develop -c scripts/check.sh`, commit (`feat: ...`), report to the user
-  (§14 step 8): tested vs only compiled vs manual, and how to start the VMs.
+- After Agent 5: run `nix develop -c scripts/check.sh`, commit (`feat: ...`).
+- Then spawn **Agent 6 (Opus, the one spare agent; user-requested)** as verifier and fixer: audit all
+  M1 work (Agents 1–5) against PLAN §1–§12, with extra scrutiny on Agent 5's flake/VMs/README; confirm
+  `nix run .#vms` and `nix flake check` really work (or say they don't); fix what it finds; commit-ready
+  working tree plus a short report. Do not spawn a seventh agent.
+- Finally report to the user (§14 step 8): tested vs only compiled vs manual, and how to start the VMs.
 
 ### Known facts and open issues
 
