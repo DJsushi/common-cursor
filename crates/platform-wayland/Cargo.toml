@@ -5,7 +5,22 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
 cc-core.workspace = true
+ashpd = { version = "0.14", features = ["input_capture", "remote_desktop", "screencast"] } # remote_desktop does not compile without screencast in 0.14.3
+futures-util = "0.3"
+# Own session-bus connection per backend thread, instead of ashpd's process-wide one.
+zbus = { version = "6", default-features = false, features = ["tokio"] }
+reis = { version = "0.7", features = ["tokio"] }
+rustix = { version = "1", features = ["time"] }
+smithay-client-toolkit = "0.21"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [lints]
 workspace = true

@@ -10,7 +10,7 @@ and which invariants the code relies on. Update it with every structural change.
 | `cc-core` | `crates/core` | Pure logic: ids, geometry, input events, layout + crossing rule, floor control, session state machine, platform traits, `Ghost`. No I/O, no runtime, no clock. | nothing internal |
 | `cc-ipc` | `crates/ipc` | Daemon ↔ client JSON messages (`Request`/`Response`/`Event`). | `cc-core` |
 | `cc-net` | `crates/net` | iroh endpoint, relay modes, framing, `coord/1` + `input/1` protocols, coordinator service, tickets, mDNS. *(stub)* | `cc-core` |
-| `cc-platform-wayland` | `crates/platform-wayland` | `Platform` via XDG portals + libei (KDE/GNOME). *(stub)* | `cc-core` + OS crates |
+| `cc-platform-wayland` | `crates/platform-wayland` | `Platform` via XDG portals + libei (KDE/GNOME). | `cc-core` + OS crates |
 | `cc-overlay` | `crates/overlay` | Ghost cursor overlay, Wayland layer-shell. | `cc-core` + OS crates |
 | `cc-daemon` | `crates/daemon` | Wires everything: platform detection, capture loop, `Floor`, peers, overlay channel, IPC server. *(stub)* | everything |
 | `common-cursor` | `crates/cli` | Binary: `daemon` subcommand + IPC client subcommands. *(stub)* | `cc-daemon`, `cc-ipc` |
