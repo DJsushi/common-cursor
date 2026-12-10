@@ -570,6 +570,7 @@ their own internals.
 - **Agents** follow the §13 rules: own paths only, the shared `target/` (only one agent runs at a time, so the cache stays warm; parallel agents would use `target/agent-<n>`), read
   crate source from the cargo registry, TDD for pure logic, `scripts/check.sh` green.
   Reports are at most 10 lines.
+- **Agents end clean:** stop every background shell or monitor they started before the final report; the orchestrator stops a finished agent that still shows as running.
 - **Quality bar** (unchanged): §11 lints and docs, `check.sh` green before each commit, pure logic
   tested first. Only `nix flake check` is optional per agent; the orchestrator runs it before the
   milestone commit.
