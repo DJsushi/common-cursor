@@ -85,6 +85,50 @@ pub(crate) enum Client {
         #[arg(value_parser = parse_answer)]
         answer: ControlAnswer,
     },
+    /// Create a session on a common-cursor-server (its ticket) and own it.
+    Create {
+        /// The server ticket it printed at startup.
+        server: String,
+        /// Session name.
+        name: String,
+        /// Unknown devices wait for your approval.
+        #[arg(long)]
+        approval: bool,
+        /// Accept invite tickets (`invite`).
+        #[arg(long)]
+        tickets: bool,
+        /// Read a session password from the first line of stdin.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Named layout presets of the session.
+    Preset {
+        /// What to do.
+        #[command(subcommand)]
+        action: PresetAction,
+    },
+}
+
+/// `preset` subcommands.
+#[derive(Clone, Debug, PartialEq, Subcommand)]
+pub(crate) enum PresetAction {
+    /// Save the current arrangement.
+    Save {
+        /// Preset name.
+        name: String,
+    },
+    /// Arrange the devices as saved.
+    Apply {
+        /// Preset name.
+        name: String,
+    },
+    /// Delete a preset.
+    Delete {
+        /// Preset name.
+        name: String,
+    },
+    /// List the presets.
+    List,
 }
 
 /// What device names resolve against.
@@ -161,6 +205,27 @@ pub(crate) fn plan(
         },
         Client::Lock { state } => RequestBody::Lock { locked: state },
         Client::Answer { request, answer } => RequestBody::AnswerControl { request, answer },
+        Client::Create {
+            server,
+            name,
+            approval,
+            tickets,
+            ..
+        } => RequestBody::CreateOnServer {
+            server,
+            name,
+            policy: HostPolicy {
+                approval,
+                tickets,
+                password: password.map(Secret),
+            },
+        },
+        Client::Preset { action } => match action {
+            PresetAction::Save { name } => RequestBody::SavePreset { name },
+            PresetAction::Apply { name } => RequestBody::ApplyPreset { name },
+            PresetAction::Delete { name } => RequestBody::DeletePreset { name },
+            PresetAction::List => RequestBody::Status,
+        },
     })
 }
 
@@ -302,6 +367,58 @@ mod tests {
             }
         );
         assert!(plan(client(&["join", "nobody"]), None, &l).is_err());
+    }
+
+    #[test]
+    fn create_and_presets() {
+        let l = Lookup::default();
+        assert_eq!(
+            plan(
+                client(&[
+                    "create",
+                    "endpointabc",
+                    "office",
+                    "--tickets",
+                    "--password-stdin"
+                ]),
+                Some("pw".into()),
+                &l
+            )
+            .unwrap(),
+            RequestBody::CreateOnServer {
+                server: "endpointabc".into(),
+                name: "office".into(),
+                policy: HostPolicy {
+                    approval: false,
+                    tickets: true,
+                    password: Some(Secret("pw".into())),
+                },
+            }
+        );
+        let cases = [
+            (
+                vec!["preset", "save", "desk"],
+                RequestBody::SavePreset {
+                    name: "desk".into(),
+                },
+            ),
+            (
+                vec!["preset", "apply", "desk"],
+                RequestBody::ApplyPreset {
+                    name: "desk".into(),
+                },
+            ),
+            (
+                vec!["preset", "delete", "desk"],
+                RequestBody::DeletePreset {
+                    name: "desk".into(),
+                },
+            ),
+            (vec!["preset", "list"], RequestBody::Status),
+        ];
+        for (args, want) in cases {
+            assert_eq!(plan(client(&args), None, &l).unwrap(), want, "{args:?}");
+        }
     }
 
     #[test]

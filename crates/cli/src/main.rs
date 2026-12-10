@@ -119,6 +119,10 @@ async fn client(socket: &Path, cmd: plan::Client) -> anyhow::Result<()> {
         | plan::Client::Join {
             password_stdin: true,
             ..
+        }
+        | plan::Client::Create {
+            password_stdin: true,
+            ..
         } => {
             let mut line = String::new();
             tokio::io::BufReader::new(tokio::io::stdin())
@@ -140,8 +144,21 @@ async fn client(socket: &Path, cmd: plan::Client) -> anyhow::Result<()> {
     {
         lookup.lan = sessions;
     }
-    let is_join = matches!(cmd, plan::Client::Join { .. });
+    let is_join = matches!(cmd, plan::Client::Join { .. } | plan::Client::Create { .. });
+    let list_presets = cmd
+        == (plan::Client::Preset {
+            action: plan::PresetAction::List,
+        });
     let resp = c.request(plan::plan(cmd, password, &lookup)?).await?;
+    if list_presets {
+        if let ResponseBody::Status(s) = resp {
+            let session = s.session.context("not in a session")?;
+            for p in session.presets {
+                println!("{p}");
+            }
+        }
+        return Ok(());
+    }
     print_response(resp)?;
     if is_join && let ResponseBody::Status(s) = c.request(RequestBody::Status).await? {
         if s.session.is_some() {
@@ -182,7 +199,14 @@ fn print_response(resp: ResponseBody) -> anyhow::Result<()> {
 
 /// Print a status.
 fn print_status(s: &Status) {
-    println!("device    {} ({})", s.device, s.name);
+    // Full hex id: what a server's `allow` list takes.
+    let hex = serde_json::to_string(&s.device).unwrap_or_default();
+    println!(
+        "device    {} ({}), id {}",
+        s.device,
+        s.name,
+        hex.trim_matches('"')
+    );
     println!("platform  {}", s.platform.as_deref().unwrap_or("none"));
     println!("locked    {}", s.locked);
     if let Some(owner) = s.floor_owner {
@@ -196,8 +220,17 @@ fn print_status(s: &Status) {
         "session   {} ({}){}",
         session.name,
         session.id,
-        if session.hosting { ", hosting" } else { "" }
+        if session.hosting {
+            ", hosting"
+        } else if session.owner {
+            ", owner"
+        } else {
+            ""
+        }
     );
+    if !session.presets.is_empty() {
+        println!("presets   {}", session.presets.join(", "));
+    }
     for m in &session.members {
         let origin = session
             .layout
