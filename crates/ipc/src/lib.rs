@@ -7,6 +7,8 @@
 //!
 //! Every enum is internally tagged (`#[serde(tag = "type")]`) so M2 can generate TypeScript
 //! types from it; that is why variants carry named fields instead of bare values.
+//!
+//! [`client::Client`] is the async client helper used by the CLI (and later the UI).
 
 use std::fmt;
 
@@ -14,6 +16,8 @@ use cc_core::layout::Layout;
 use cc_core::session::{JoinRequest, Member, SessionId};
 use cc_core::{DeviceId, Point};
 use serde::{Deserialize, Serialize};
+
+pub mod client;
 
 #[cfg(test)]
 mod tests;

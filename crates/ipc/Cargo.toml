@@ -7,9 +7,12 @@ edition.workspace = true
 [dependencies]
 cc-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["net", "io-util"] }
 
 [dev-dependencies]
-serde_json.workspace = true
+tokio = { version = "1", features = ["net", "io-util", "rt", "macros"] }
+tempfile = "3"
 
 [lints]
 workspace = true

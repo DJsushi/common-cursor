@@ -4,5 +4,23 @@ description = "Networking for common-cursor: iroh endpoint, wire protocols, coor
 version.workspace = true
 edition.workspace = true
 
+[dependencies]
+anyhow.workspace = true
+cc-core.workspace = true
+iroh = "1.6"
+iroh-tickets = "1.0"
+iroh-mdns-address-lookup = "0.6"
+n0-future = "0.3"
+postcard = { version = "1.2", features = ["use-std"] }
+rand = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true

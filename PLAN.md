@@ -328,8 +328,8 @@ their held input) and denies everything until unlocked.
 - Framing on every stream: `u32` LE length + `postcard` payload. First message both ways is
   `Hello { proto: u16, name: String, color: [u8;3] }`; a mismatched `proto` closes with a clear log.
 - **`common-cursor/coord/1`** (member ↔ coordinator, one bi stream):
-  - member → coordinator: `Join { session, auth }`, `Monitors(Vec<Rect>)`, `MoveDevice { base_version, device, origin }` (any device; any member may move any device in M1), `Leave`.
-  - coordinator → member: `Welcome { session_name, members, layout }`, `Pending`, `Rejected { reason }`, `Members(Vec<Member>)`, `Layout(Layout)`.
+  - member → coordinator: `Monitors(Vec<Rect>)` (sent before `Join`), `Join { session, auth, addr: EndpointAddr }`, `MoveDevice { base_version, device, origin }` (any device; any member may move any device in M1), `Leave`.
+  - coordinator → member: `Welcome { session_name, members, layout }`, `Pending`, `Rejected { reason }`, `Members(Vec<Member>)`, `Layout(Layout)`, `Peers(Vec<EndpointAddr>)` (member addresses for the input protocol).
 - **`common-cursor/input/1`** (sender → receiver, one ordered bi stream, kept open):
   - sender → receiver: `Enter { at: Point }`, `Input(InputEvent)`.
   - receiver → sender: `Leave { canvas: Point }`, `Floor { owner: bool }`, `Denied`.
