@@ -125,6 +125,40 @@ nix develop -c npm --prefix ui run check      # vue-tsc + vitest
 workspace member but not a default one: plain `cargo build` skips it so it does not need WebKitGTK;
 `scripts/check.sh` covers it. The TypeScript types in `ui/src/ipc/` are generated, never edit them.
 
+## Server and presets
+
+`common-cursor-server` hosts many sessions on one endpoint, so a session stays up while every
+PC is off. It persists each session under `state_dir` and prints an endpoint ticket at start.
+
+```toml
+# server.toml
+state_dir = "/var/lib/common-cursor-server"
+bind = "0.0.0.0:7777"        # fixed UDP port for the firewall (default: random)
+relay = "n0"                 # like the daemon's --relay
+mode = "open"                # "private": only `allow` may connect (closed before Hello)
+allow = []                   # 64-char hex ids, `common-cursor status` shows them
+# [relay_server]             # embedded iroh-relay (built with `--features relay`)
+# hostname = "relay.example.org"
+# cert = "/path/fullchain.pem"
+# key = "/path/key.pem"      # or acme_contact = "me@example.org" for Let's Encrypt
+```
+
+```fish
+common-cursor-server --config server.toml                  # prints endpoint…
+common-cursor create <endpoint-ticket> office --tickets    # you own the session
+common-cursor invite                                       # cc1… ticket for the others
+common-cursor preset save desk                             # any member; also apply/delete/list
+```
+
+The owner (the creator) approves join requests and creates invites, also when the server is
+the coordinator. Every member may move devices and use presets. The last arrangement per set
+of online devices is remembered and comes back when that set is online again. `leave` on the
+host (or `StopHosting`) ends a session on purpose: members leave and do not rejoin.
+
+On NixOS: `nix build .#server`, or import `nixosModules.server` and set
+`services.common-cursor-server = { enable = true; openFirewall = true; settings = { … }; }`
+(port 7777 by default). The ticket is in `journalctl -u common-cursor-server`.
+
 ## Relay modes and privacy
 
 Devices dial each other by public key over iroh (QUIC, end-to-end encrypted). A connection
@@ -150,7 +184,7 @@ every held key and button.
 - GNOME has no layer-shell by default, so no ghost cursor overlay there.
 - If the local user moves the controlled PC's own mouse, the owner's tracked position drifts
   until the next handoff warp re-syncs it.
-- No GUI, standalone server, layout presets, clipboard or file transfer.
+- No clipboard or file transfer.
 - Portal dialogs need a human click on first use (Plasma >= 6.7.1 remembers the choice).
 - KWin's InputCapture is the shakiest part: capture sessions may end on monitor layout changes.
   The backend recreates them; report it if it stays silent.

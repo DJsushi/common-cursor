@@ -346,6 +346,21 @@
           '';
           meta.mainProgram = "common-cursor";
         };
+        # `common-cursor-server` with the embedded relay (feature `relay`).
+        server = pkgs.rustPlatform.buildRustPackage {
+          pname = "common-cursor-server";
+          version = "0.1.0";
+          src = common-cursor.src;
+          cargoLock.lockFile = ./Cargo.lock;
+          cargoBuildFlags = [
+            "-p"
+            "cc-server"
+            "--features"
+            "relay"
+          ];
+          doCheck = false;
+          meta.mainProgram = "common-cursor-server";
+        };
       });
 
       # Runs the daemon as a systemd user service of the graphical session.
@@ -403,6 +418,80 @@
           };
         };
 
+      # `common-cursor-server` as a system service. Its ticket is in the journal:
+      # `journalctl -u common-cursor-server | grep -o 'endpoint[a-z0-9]*' | tail -1`.
+      nixosModules.server =
+        {
+          config,
+          lib,
+          pkgs,
+          ...
+        }:
+        let
+          cfg = config.services.common-cursor-server;
+          toml = pkgs.formats.toml { };
+          settings = {
+            state_dir = "/var/lib/common-cursor-server";
+            bind = "0.0.0.0:${toString cfg.port}";
+          }
+          // cfg.settings;
+          relay = settings ? relay_server;
+        in
+        {
+          options.services.common-cursor-server = {
+            enable = lib.mkEnableOption "the common-cursor session server";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.stdenv.hostPlatform.system}.server;
+              defaultText = lib.literalExpression "common-cursor-server from this flake";
+              description = "The common-cursor-server package.";
+            };
+            port = lib.mkOption {
+              type = lib.types.port;
+              default = 7777;
+              description = "UDP port of the server's iroh endpoint.";
+            };
+            openFirewall = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Open `port` (UDP), and TCP 80 and 443 when `settings.relay_server` is set.";
+            };
+            settings = lib.mkOption {
+              type = toml.type;
+              default = { };
+              example = {
+                mode = "private";
+                allow = [ "<64-char hex device id from `common-cursor status`>" ];
+                relay = "disabled";
+              };
+              description = "The server's TOML config (`state_dir` and `bind` are set by the module).";
+            };
+          };
+          config = lib.mkIf cfg.enable {
+            systemd.services.common-cursor-server = {
+              description = "common-cursor session server";
+              wantedBy = [ "multi-user.target" ];
+              wants = [ "network-online.target" ];
+              after = [ "network-online.target" ];
+              serviceConfig = {
+                ExecStart = "${lib.getExe cfg.package} --config ${toml.generate "common-cursor-server.toml" settings}";
+                DynamicUser = true;
+                StateDirectory = "common-cursor-server";
+                Restart = "on-failure";
+                RestartSec = 2;
+                AmbientCapabilities = lib.optional relay "CAP_NET_BIND_SERVICE";
+              };
+            };
+            networking.firewall = lib.mkIf cfg.openFirewall {
+              allowedUDPPorts = [ cfg.port ];
+              allowedTCPPorts = lib.optionals relay [
+                80
+                443
+              ];
+            };
+          };
+        };
+
       # `nix run .#vms`: interactive test driver with alice, bob and carol.
       apps = forAllSystems (pkgs: {
         vms = {
@@ -414,6 +503,40 @@
       # Needs /dev/kvm; heavy (three Plasma VMs).
       checks = forAllSystems (pkgs: {
         smoke = vmTest pkgs;
+        # Headless and light: a server VM and a client daemon without a desktop create a session.
+        server = pkgs.testers.runNixOSTest {
+          name = "common-cursor-server";
+          nodes = {
+            server = {
+              imports = [ self.nixosModules.server ];
+              services.common-cursor-server = {
+                enable = true;
+                openFirewall = true;
+                settings.relay = "disabled";
+              };
+            };
+            client = {
+              environment.systemPackages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+            };
+          };
+          testScript = ''
+            cc = "common-cursor --socket /run/cc/common-cursor.sock "
+            start_all()
+            server.wait_for_unit("common-cursor-server.service")
+            ticket = server.wait_until_succeeds(
+                "journalctl -u common-cursor-server -o cat | grep -o '^endpoint[a-z0-9]*' | tail -1"
+            ).strip()
+            client.succeed(
+                "systemd-run --unit cc -p RuntimeDirectory=cc -E XDG_RUNTIME_DIR=/run/cc "
+                + "common-cursor daemon --no-overlay --no-mdns --relay disabled"
+            )
+            client.wait_until_succeeds("test -S /run/cc/common-cursor.sock")
+            client.succeed(cc + "create " + ticket + " office --tickets")
+            client.wait_until_succeeds(cc + "status | grep -q 'session   office.*owner'")
+            client.succeed(cc + "invite | grep -q '^cc1'")
+            server.succeed("ls /var/lib/common-cursor-server/sessions/*.json")
+          '';
+        };
       });
 
       devShells = forAllSystems (pkgs: {

@@ -73,5 +73,7 @@ sender on Leave{canvas}: Layout::resolve ─▶ home (Capture::release) or next 
 `flake.nix` holds everything (flakes only see git-tracked files, so no extra `.nix` files):
 `packages.default` (the workspace binary, wrapped with wayland/xkbcommon on `LD_LIBRARY_PATH`),
 `nixosModules.default` (daemon as a systemd user service of `graphical-session.target`),
+`packages.server` + `nixosModules.server` (`common-cursor-server` as a system service, `checks.server`
+is a light headless VM test of it),
 `apps.vms` / `checks.smoke` (three Plasma 6 VMs `alice`/`bob`/`carol`, firewall off, relays
 disabled; needs `/dev/kvm`) and `devShells.default`.
