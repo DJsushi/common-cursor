@@ -43,7 +43,7 @@ const nameOf = (id: string) => session.value?.members.find((m) => m.device === i
         <div class="row spread">
           <div class="row">
             <strong>{{ session.name }}</strong>
-            <span class="muted">{{ session.hosting ? "You host this session" : "You are a member" }}</span>
+            <span class="muted">{{ session.hosting ? "You host this session" : session.owner ? "You own this session" : "You are a member" }}</span>
           </div>
           <button v-if="session.hosting" class="danger" @click="run(() => send({ type: 'StopHosting' }))">Stop hosting</button>
           <button v-else class="danger" @click="run(() => send({ type: 'LeaveSession' }))">Leave session</button>

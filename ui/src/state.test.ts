@@ -8,7 +8,7 @@ const status: Status = {
   name: "alice",
   platform: null,
   locked: false,
-  session: { id: "s", name: "s", hosting: true, members: [], layout: { version: 1, devices: [] } },
+  session: { id: "s", name: "s", hosting: true, owner: true, members: [], layout: { version: 1, devices: [] }, presets: [] },
   floor_owner: null,
   paths: [],
   permissions: [],

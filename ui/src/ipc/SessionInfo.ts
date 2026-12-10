@@ -20,10 +20,18 @@ name: string,
  */
 hosting: boolean, 
 /**
+ * This device owns it: approves joins and creates invites (always true when hosting).
+ */
+owner: boolean, 
+/**
  * Members.
  */
 members: Array<Member>, 
 /**
  * Canvas.
  */
-layout: Layout, };
+layout: Layout, 
+/**
+ * Layout preset names.
+ */
+presets: Array<string>, };

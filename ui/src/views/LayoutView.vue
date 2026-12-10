@@ -14,6 +14,13 @@ const svg = ref<SVGSVGElement | null>(null);
 const layout = computed(() => state.status?.session?.layout ?? null);
 const members = computed(() => state.status?.session?.members ?? []);
 const memberOf = (id: DeviceId) => members.value.find((m) => m.device === id);
+const presets = computed(() => state.status?.session?.presets ?? []);
+const presetName = ref("");
+const savePreset = () =>
+  run(async () => {
+    await send({ type: "SavePreset", name: presetName.value.trim() });
+    presetName.value = "";
+  });
 
 /** Origins shown while a drag is in progress or its move is being sent. */
 const shown = reactive<Record<DeviceId, Point>>({});
@@ -92,6 +99,19 @@ async function up(e: PointerEvent): Promise<void> {
       <p v-if="layout.devices.some((d) => !d.monitors.length)" class="muted">
         Some devices have not reported their screens yet.
       </p>
+      <h3>Presets</h3>
+      <p v-if="!presets.length" class="muted">Save this arrangement to switch back to it later.</p>
+      <div v-for="p in presets" :key="p" class="row spread preset">
+        <span>{{ p }}</span>
+        <span class="row">
+          <button @click="run(() => send({ type: 'ApplyPreset', name: p }))">Apply</button>
+          <button class="danger" @click="run(() => send({ type: 'DeletePreset', name: p }))">Delete</button>
+        </span>
+      </div>
+      <div class="row" style="margin-top: 8px">
+        <input v-model="presetName" type="text" placeholder="Preset name" />
+        <button :disabled="!presetName.trim()" @click="savePreset">Save arrangement</button>
+      </div>
     </template>
   </section>
 </template>
@@ -110,4 +130,5 @@ g:active { cursor: grabbing; }
 text { fill: var(--ink); font-weight: 600; pointer-events: none; }
 g.off { opacity: .45; }
 g.off .monitor { stroke-dasharray: 12 8; }
+.preset { padding: 4px 0; border-bottom: 1px solid var(--line); }
 </style>

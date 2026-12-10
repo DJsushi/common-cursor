@@ -62,4 +62,28 @@ answer: ControlAnswer, } | { "type": "Lock",
 /**
  * `true` = locked.
  */
-locked: boolean, } | { "type": "Subscribe" };
+locked: boolean, } | { "type": "CreateOnServer", 
+/**
+ * The server's endpoint ticket (`endpoint…`, printed by the server at startup).
+ */
+server: string, 
+/**
+ * Session display name.
+ */
+name: string, 
+/**
+ * Join policy.
+ */
+policy: HostPolicy, } | { "type": "SavePreset", 
+/**
+ * Preset name.
+ */
+name: string, } | { "type": "ApplyPreset", 
+/**
+ * Preset name.
+ */
+name: string, } | { "type": "DeletePreset", 
+/**
+ * Preset name.
+ */
+name: string, } | { "type": "Subscribe" };
