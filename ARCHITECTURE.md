@@ -51,6 +51,10 @@ sender on Leave{canvas}: Layout::resolve ─▶ home (Capture::release) or next 
   only happens when the owner is idle **and** holds nothing.
 - The daemon disarms its own capture while `Floor::has_owner()` (injected motion must not hit
   local barriers).
+- The actor never awaits a portal permission dialog: `Platform::capture` (at start) and
+  `Platform::inject` (on the first `Enter`) run on spawned tasks and report back
+  (`Msg::CaptureReady`, `Msg::InjectReady`); floor `Inject`/`Warp` actions queue in order
+  until the injector is ready.
 - Secrets (`JoinAuth`, IPC `Secret`) never appear in `Debug` output.
 - Session persistence (`SessionState` serde) omits pending requests and tickets; call
   `set_all_offline` after loading.

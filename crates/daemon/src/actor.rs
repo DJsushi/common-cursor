@@ -45,6 +45,8 @@ pub(crate) enum Msg {
     /// The capture backend finished starting (`None` = unavailable). It starts in the
     /// background because the portal waits for the user to answer a permission dialog.
     CaptureReady(Option<Box<dyn Capture>>),
+    /// The inject backend finished starting (`None` = unavailable); see [`Injector`].
+    InjectReady(Option<Box<dyn Inject>>),
     /// Release everything and stop.
     Shutdown(oneshot::Sender<()>),
 }
@@ -55,6 +57,19 @@ pub(crate) struct LinkTx<T> {
     pub(crate) generation: u64,
     /// Messages to the peer; dropping it closes the link.
     pub(crate) tx: mpsc::UnboundedSender<T>,
+}
+
+/// The receiver-side injector. It is created on the first entry, in the background: the portal
+/// may wait for the user to answer a dialog, and the actor must not stop meanwhile.
+pub(crate) enum Injector {
+    /// Not asked for yet.
+    Idle,
+    /// Being created; floor actions (`Inject`, `Warp`) queue up here, in order.
+    Starting(Vec<cc_core::floor::Action>),
+    /// Ready.
+    Ready(Box<dyn Inject>),
+    /// Creation failed or no platform: input is dropped.
+    Failed,
 }
 
 /// A sender present on (or dialing into) this device.
@@ -121,10 +136,8 @@ pub(crate) struct Daemon {
     pub(crate) platform: Option<Arc<dyn Platform>>,
     /// Capture backend (sender side).
     pub(crate) capture: Option<Box<dyn Capture>>,
-    /// Inject backend, created on first use (receiver side).
-    pub(crate) inject: Option<Box<dyn Inject>>,
-    /// Creating the injector failed; do not retry on every event.
-    pub(crate) inject_failed: bool,
+    /// Inject backend (receiver side), created on the first entry.
+    pub(crate) injector: Injector,
     /// Our monitors.
     pub(crate) monitors: Vec<Rect>,
     /// Ghost lists to the overlay.
@@ -217,7 +230,11 @@ impl Daemon {
                 self.paths.insert(p.peer, p.clone());
                 self.emit(Event::PathChanged(p));
             }
+            Msg::InjectReady(inject) => self.on_inject_ready(inject).await,
             Msg::CaptureReady(capture) => {
+                if capture.is_some() {
+                    info!("input capture ready");
+                }
                 self.capture = capture;
                 self.armed = None;
                 self.rearm().await;
@@ -302,7 +319,8 @@ impl Daemon {
         } else {
             self.leave_session().await;
         }
-        self.inject = None;
+        // Dropping the injector releases everything it still holds.
+        self.injector = Injector::Idle;
     }
 }
 

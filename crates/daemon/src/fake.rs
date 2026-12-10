@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use cc_core::layout::Barrier;
 use cc_core::platform::{Capture, CaptureEvent, Inject, Platform};
 use cc_core::{InputEvent, Point, Rect};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 /// What the fake platform saw.
 #[derive(Clone, Debug, Default)]
@@ -29,9 +29,16 @@ pub struct FakeControl {
     pub capture: mpsc::UnboundedSender<CaptureEvent>,
     /// The record.
     log: Arc<Mutex<FakeLog>>,
+    /// `false` holds `Platform::inject` (as if a permission dialog were open).
+    inject_open: Arc<watch::Sender<bool>>,
 }
 
 impl FakeControl {
+    /// Hold (`false`) or let through (`true`) creating the injector.
+    pub fn set_inject_open(&self, open: bool) {
+        self.inject_open.send_replace(open);
+    }
+
     /// A snapshot of the record.
     #[must_use]
     pub fn log(&self) -> FakeLog {
@@ -46,6 +53,8 @@ pub struct FakePlatform {
     monitors: Vec<Rect>,
     /// Capture events, taken by the first `capture()`.
     events: Mutex<Option<mpsc::UnboundedReceiver<CaptureEvent>>>,
+    /// `Platform::inject` waits until this is `true`.
+    inject_open: Arc<watch::Sender<bool>>,
     /// The record.
     log: Arc<Mutex<FakeLog>>,
 }
@@ -56,13 +65,19 @@ impl FakePlatform {
     pub fn new(monitors: Vec<Rect>) -> (Self, FakeControl) {
         let (tx, rx) = mpsc::unbounded_channel();
         let log = Arc::new(Mutex::new(FakeLog::default()));
+        let inject_open = Arc::new(watch::channel(true).0);
         (
             Self {
                 monitors,
                 events: Mutex::new(Some(rx)),
+                inject_open: Arc::clone(&inject_open),
                 log: Arc::clone(&log),
             },
-            FakeControl { capture: tx, log },
+            FakeControl {
+                capture: tx,
+                log,
+                inject_open,
+            },
         )
     }
 }
@@ -93,6 +108,7 @@ impl Platform for FakePlatform {
     }
 
     async fn inject(&self) -> anyhow::Result<Box<dyn Inject>> {
+        self.inject_open.subscribe().wait_for(|open| *open).await?;
         Ok(Box::new(FakeInject {
             log: Arc::clone(&self.log),
         }))

@@ -52,10 +52,12 @@ impl PortalInject {
     /// inside a tokio runtime.
     pub(crate) async fn start() -> anyhow::Result<Self> {
         let (tx, rx) = mpsc::unbounded_channel();
+        let (opened_tx, opened_rx) = oneshot::channel();
         let (ready_tx, ready_rx) = oneshot::channel();
         crate::spawn_backend("cc-inject", move || async move {
             match open().await {
                 Ok((session, connection, ei)) => {
+                    let _ = opened_tx.send(Ok(()));
                     let injector = Injector {
                         connection,
                         devices: Vec::new(),
@@ -67,10 +69,14 @@ impl PortalInject {
                     injector.run(session, ei, rx).await;
                 }
                 Err(e) => {
-                    let _ = ready_tx.send(Err(e));
+                    let _ = opened_tx.send(Err(e));
                 }
             }
         })?;
+        // No timeout here: opening includes the permission dialog, which waits for a human.
+        opened_rx
+            .await
+            .map_err(|_| anyhow!("input injection task ended"))??;
         match tokio::time::timeout(READY_TIMEOUT, ready_rx).await {
             Ok(Ok(r)) => r?,
             Ok(Err(_)) => return Err(anyhow!("EIS connection ended before devices were ready")),

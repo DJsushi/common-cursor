@@ -6,16 +6,20 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cc_core::floor::Action;
-use cc_core::{DeviceId, Point};
+use cc_core::platform::Inject;
+use cc_core::{DeviceId, InputEvent, Point};
 use cc_ipc::{ControlAnswer, Event, PermissionLevel, ResponseBody};
 use cc_net::link::Link;
 use cc_net::wire::{ToReceiver, ToSender};
 use tracing::{info, warn};
 
-use crate::actor::{ControlPending, Daemon, InPeer, LinkTx, Msg, attach, error};
+use crate::actor::{ControlPending, Daemon, InPeer, Injector, LinkTx, Msg, attach, error};
 
 /// Unanswered control requests are denied after this long.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Floor actions kept while the injector starts (the user may be reading a portal dialog).
+const MAX_QUEUED: usize = 4096;
 
 /// File (in the state dir) holding control permissions.
 const PERMISSIONS_FILE: &str = "permissions.json";
@@ -117,7 +121,7 @@ impl Daemon {
     /// Let a permitted sender in. The injector is created here, on the first entry, so a
     /// portal permission dialog shows up when someone first arrives, not mid-input.
     async fn enter(&mut self, peer: DeviceId, at: Point) {
-        self.injector().await;
+        self.start_injector();
         let Some(p) = self.incoming.get(&peer) else {
             return;
         };
@@ -149,20 +153,7 @@ impl Daemon {
         let mut owner = self.floor_owner;
         for a in actions {
             match a {
-                Action::Inject(ev) => {
-                    if let Some(i) = self.injector().await
-                        && let Err(e) = i.inject(ev).await
-                    {
-                        warn!("inject: {e:#}");
-                    }
-                }
-                Action::Warp(to) => {
-                    if let Some(i) = self.injector().await
-                        && let Err(e) = i.warp(to).await
-                    {
-                        warn!("warp: {e:#}");
-                    }
-                }
+                Action::Inject(_) | Action::Warp(_) => self.perform(a).await,
                 Action::SendLeave { to, canvas } => self.send_to(to, ToSender::Leave { canvas }),
                 Action::SendFloor { to, owner: o } => {
                     if o {
@@ -197,19 +188,68 @@ impl Daemon {
         }
     }
 
-    /// The injector, created on first use.
-    async fn injector(&mut self) -> Option<&mut Box<dyn cc_core::platform::Inject>> {
-        if self.inject.is_none() && !self.inject_failed {
-            let p = self.platform.as_ref()?;
-            match p.inject().await {
-                Ok(i) => self.inject = Some(i),
-                Err(e) => {
-                    warn!("cannot inject input: {e:#}");
-                    self.inject_failed = true;
-                }
+    /// Start creating the injector in the background, once. The portal may wait for the user
+    /// to answer a dialog; the actor must keep serving IPC (e.g. `lock`) and peers meanwhile.
+    fn start_injector(&mut self) {
+        if !matches!(self.injector, Injector::Idle) {
+            return;
+        }
+        let Some(p) = self.platform.clone() else {
+            self.injector = Injector::Failed;
+            return;
+        };
+        self.injector = Injector::Starting(Vec::new());
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let inject = p
+                .inject()
+                .await
+                .inspect_err(|e| warn!("cannot inject input: {e:#}"))
+                .ok();
+            let _ = tx.send(Msg::InjectReady(inject));
+        });
+    }
+
+    /// The injector finished starting (`None` = failed): run what queued up meanwhile.
+    pub(crate) async fn on_inject_ready(&mut self, inject: Option<Box<dyn Inject>>) {
+        let Injector::Starting(queued) = std::mem::replace(&mut self.injector, Injector::Failed)
+        else {
+            return;
+        };
+        if let Some(i) = inject {
+            info!("input injection ready");
+            self.injector = Injector::Ready(i);
+            for a in queued {
+                self.perform(a).await;
             }
         }
-        self.inject.as_mut()
+    }
+
+    /// Inject or warp now, or queue it while the injector is starting.
+    async fn perform(&mut self, a: Action) {
+        if matches!(self.injector, Injector::Idle) {
+            self.start_injector();
+        }
+        match &mut self.injector {
+            Injector::Ready(i) => {
+                let r = match a {
+                    Action::Inject(ev) => i.inject(ev).await,
+                    Action::Warp(to) => i.warp(to).await,
+                    _ => Ok(()),
+                };
+                if let Err(e) = r {
+                    warn!("inject: {e:#}");
+                }
+            }
+            // Motion beyond the cap is dropped; keys and buttons never are (no stuck keys).
+            Injector::Starting(q)
+                if q.len() < MAX_QUEUED
+                    || !matches!(a, Action::Inject(InputEvent::Motion { .. })) =>
+            {
+                q.push(a);
+            }
+            Injector::Starting(_) | Injector::Idle | Injector::Failed => {}
+        }
     }
 
     /// Set a device's control permission (persisted). `never` kicks it if present.

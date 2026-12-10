@@ -27,28 +27,24 @@ and continues from "Next step". Update it after every agent finishes and after e
 | 4 | `cc-overlay` | sonnet | done, checked | `2b20743` |
 | 3 | `cc-platform-wayland` | opus | done, checked (in `nix develop`) | `5e9ad6e` |
 | 2 | `cc-net`, `cc-daemon`, `cli` | opus | done, full `check.sh` green (in `nix develop`) | `748433f` |
-| 5 | Integration: flake package, VMs, README, full check | sonnet | done, `check.sh` green; VM crossing NOT verified (see below) | see git log |
+| 5 | Integration: flake package, VMs, README, full check | sonnet | done | see git log |
+| 6 | Opus verifier/fixer: audit, capture-in-VM fix, honest smoke test | opus | done, `nix flake check` green | see git log |
 
-Agent budget: 5 of 5 spawned; 1 extra allowed for a cross-crate fix (unused).
+Agent budget: 6 spawned (5 + the 1 extra); none left.
 
 ### Next step
-
-- Agent 5 pending. If the session died while it ran: `git status` shows its uncommitted files
-  (`flake.nix`, `README.md`, maybe small fixes). Do not respawn blindly. Review the diff, run
-  `nix develop -c scripts/check.sh`, then finish by hand or spawn one Sonnet agent with its §13
-  task plus "continue from the working tree".
-- After Agent 5: run `nix develop -c scripts/check.sh`, commit (`feat: ...`).
-- Then spawn **Agent 6 (Opus, the one spare agent; user-requested)** as verifier and fixer: audit all
-  M1 work (Agents 1–5) against PLAN §1–§12, with extra scrutiny on Agent 5's flake/VMs/README; confirm
-  `nix run .#vms` and `nix flake check` really work (or say they don't); fix what it finds; commit-ready
-  working tree plus a short report. Do not spawn a seventh agent.
-- Finally report to the user (§14 step 8): tested vs only compiled vs manual, and how to start the VMs.
+- M1 build is complete: Agents 1–6 done and committed, `check.sh` and `nix flake check` green.
+- Remaining is manual: try the real cursor crossing on hardware (`probe capture`, `probe inject`), the
+  interactive `nix run .#vms` GUI, relays, and ghosts with two senders (see "Known facts").
 
 ### Known facts and open issues
 
 - Build and `scripts/check.sh` need `nix develop` (xkbcommon via pkg-config for smithay). The flake package must provide it.
 - mDNS between two daemons on one host did not work (NixOS firewall likely drops UDP 5353). VMs must open UDP 5353 and the iroh ports, or disable the firewall.
-- Compiled only, never run: portal capture/inject (needs a human click on KDE), n0/custom relay modes, IPC peer-uid check, overlay hookup in daemon `run()`.
+- Compiled only, never run: n0/custom relay modes, IPC peer-uid check.
+- Run in the Plasma 6.8 VMs (`nix flake check`, passes): portal capture (barrier armed, `Activated`, crossing into bob), RemoteDesktop inject startup, bob `driven by` alice, pushing back frees bob (`Leave`). Seen once on a screenshot: bob's overlay draws alice's ghost. Not checked: real cursor position on bob, buttons/keys, alice's release point.
+- KWin facts (from its source, seen in the VMs): a capture barrier must cover a whole screen edge with no neighbouring screen (partial edges are rejected); activation needs two motion events in a row exactly on the edge pixel (`hitTest` uses `==`), so whether a burst of motion triggers it varies (the smoke test pushes until it does); `Activated.cursor_position` is that pixel plus the last delta, so a fast push enters the next device that far in.
+- VM test mechanics: KWin runs the VMs at 1280x800 (`virtualisation.resolution` has no effect); HMP `mouse_move` is always relative (QEMU routes it to a relative mouse even with the tablet selected), so dialog clicks go through QMP `input-send-event`.
 - Verified on real KDE: `probe monitors`; overlay demo (3 ghosts drawn).
 - Unverified on hardware: warp coordinate space in KWin EIS, whether `Disable` re-emits `Disabled`, double pointer acceleration.
 - Overlay: no fractional scaling; click-through not checked on screen.

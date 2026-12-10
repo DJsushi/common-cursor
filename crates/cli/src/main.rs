@@ -71,6 +71,8 @@ fn main() -> anyhow::Result<()> {
                     tracing_subscriber::EnvFilter::try_from_default_env()
                         .unwrap_or_else(|_| "info".into()),
                 )
+                // No color codes in the journal (systemd user service) or in log files.
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
                 .init();
             let mut config = cc_daemon::Config {
                 relay: a.relay,
@@ -218,6 +220,8 @@ async fn watch(socket: &Path) -> anyhow::Result<()> {
     events.subscribe().await?;
     let mut answers = connect(socket).await?;
     let mut stdin = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+    // After stdin ends (e.g. `watch < /dev/null`), only print events: polling it again spins.
+    let mut stdin_open = true;
     println!(
         "watching; answer control requests with `a <id>` (allow once), `A <id>` (always) or `d <id>` (deny)"
     );
@@ -227,8 +231,11 @@ async fn watch(socket: &Path) -> anyhow::Result<()> {
                 Some(ev) => print_event(&ev),
                 None => return Ok(()),
             },
-            line = stdin.next_line() => {
-                let Some(line) = line? else { continue };
+            line = stdin.next_line(), if stdin_open => {
+                let Some(line) = line? else {
+                    stdin_open = false;
+                    continue;
+                };
                 let mut words = line.split_whitespace();
                 let (Some(a), Some(id), None) = (words.next(), words.next(), words.next()) else {
                     println!("expected `<a|A|d> <id>`");

@@ -382,6 +382,29 @@ async fn a_drives_b() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn input_waits_for_a_slow_injector_without_blocking_the_daemon() {
+    let nodes = session(2).await;
+    let (a, b) = (&nodes[0], &nodes[1]);
+    b.wait_log("B armed", |l| !l.barriers.is_empty()).await;
+    // As if B's Remote Control dialog were open.
+    b.ctl.set_inject_open(false);
+    push_right(a);
+    a.input(motion(1.0, 0.0));
+    a.input(key(30, true));
+    a.input(key(30, false));
+    // B keeps answering IPC and runs floor control while the injector is pending.
+    b.wait_status("A owns B's floor", |s| s.floor_owner == Some(a.id()))
+        .await;
+    assert_eq!(b.ctl.log().injected, vec![]);
+    b.ctl.set_inject_open(true);
+    b.wait_log("key 30 tap", |l| l.injected.contains(&key(30, false)))
+        .await;
+    let l = b.ctl.log();
+    assert_eq!(l.warps, vec![Point::new(2.0, 50.0)]);
+    assert_eq!(l.injected, vec![key(30, true), key(30, false)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn c_is_a_ghost_on_b_while_a_drives() {
     let nodes = session(3).await;
     let (a, b, c) = (&nodes[0], &nodes[1], &nodes[2]);

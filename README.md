@@ -54,14 +54,17 @@ Walkthrough (in each VM, open Konsole; or `alice.shell_interact()` in the driver
    the relative one active: in the driver, `print(alice.send_monitor_command("info mice"))`,
    then `alice.send_monitor_command("mouse_set <index of the virtio mouse>")`. Click into
    alice's QEMU window to grab the mouse (release with Ctrl+Alt+G) and push right.
-7. The first run shows portal dialogs (Input Capture on alice, Remote Control on bob): accept.
-   The cursor appears on bob; `common-cursor status` on bob shows `driven by <alice-id>`.
-   Do the same from carol into bob to see a ghost cursor.
+7. Every daemon asks for Input Capture when it starts (dialog on each VM); bob also asks for
+   Remote Control when alice first arrives: click Allow. Until then alice shows as a ghost
+   cursor on bob. Afterwards the cursor appears on bob and `common-cursor status` on bob shows
+   `driven by <alice-id>`. Do the same from carol into bob to see a ghost cursor.
 
 `nix flake check` runs the scripted smoke test: all three VMs boot Plasma, the daemons start, alice
-hosts, bob joins over mDNS and is approved, bob permits alice and sits right of her. The last
-step (click through the portal dialogs, push alice's cursor right, bob logs `sender entered`)
-only prints a warning when it fails: it did not work yet in the author's runs (see Known limits).
+hosts, bob joins over mDNS and is approved, bob permits alice and sits right of her, the Input
+Capture dialogs are allowed (clicked via QMP), alice arms her barrier, pushing her cursor right
+enters bob, bob's Remote Control dialog is allowed and bob reports `driven by <alice-id>`, and
+pushing back left frees bob again. Every step is fatal on failure. Not checked by it: where bob's
+real cursor ends up, buttons and keys, ghosts, carol.
 
 ## Quick start on two real PCs
 
@@ -132,9 +135,8 @@ every held key and button.
 - KWin's InputCapture is the shakiest part: capture sessions may end on monitor layout changes.
   The backend recreates them; report it if it stays silent.
 - Pointer acceleration may be applied twice to injected motion on the receiver.
-- VM smoke test: verified up to the join, permission and layout steps. After the Input Capture
-  dialog is allowed in the VM, alice's cursor was not captured; not investigated further
-  (possibly the portal session or barriers, see `probe capture` on a real session).
+- KWin accepts a capture barrier only when it covers a whole screen edge with no other screen
+  next to it; partial edges (screens of different heights side by side) fail and are logged.
 
 ## Manual checklist for real hardware
 
