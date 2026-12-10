@@ -1,0 +1,16 @@
+[package]
+name = "common-cursor"
+description = "common-cursor command line: runs the daemon and talks to it over IPC."
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "common-cursor"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+cc-daemon.workspace = true
+
+[lints]
+workspace = true

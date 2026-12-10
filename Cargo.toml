@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+# Internal crates.
+cc-core = { path = "crates/core" }
+cc-ipc = { path = "crates/ipc" }
+cc-net = { path = "crates/net" }
+cc-daemon = { path = "crates/daemon" }
+cc-platform-wayland = { path = "crates/platform-wayland" }
+cc-overlay = { path = "crates/overlay" }
+
+# Shared third-party crates. Crates add their own dependencies (versions: PLAN.md §13) in
+# their own Cargo.toml; move one here once two crates share it.
+anyhow = "1"
+async-trait = "0.1"
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[workspace.lints.rust]
+missing_docs = "deny"
+unsafe_code = "deny"                       # an FFI crate may opt out locally with SAFETY comments
+unreachable_pub = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+missing_docs_in_private_items = "deny"     # "everything documented"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"                      # cli crate allows it locally
+undocumented_unsafe_blocks = "deny"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+# Argon2 is unusably slow unoptimized (password tests, daemon dev builds).
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

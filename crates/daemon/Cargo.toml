@@ -1,0 +1,11 @@
+[package]
+name = "cc-daemon"
+description = "The common-cursor daemon: wires platform, networking, floor control, overlay and IPC."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[lints]
+workspace = true

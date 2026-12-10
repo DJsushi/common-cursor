@@ -1,0 +1,15 @@
+[package]
+name = "cc-ipc"
+description = "IPC messages between the common-cursor daemon and its clients (CLI, UI)."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cc-core.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

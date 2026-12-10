@@ -1,0 +1,61 @@
+# Architecture
+
+Map of the code. The design and its reasons live in `PLAN.md`; this file says where things are
+and which invariants the code relies on. Update it with every structural change.
+
+## Crates
+
+| Crate | Path | Role | May depend on |
+|---|---|---|---|
+| `cc-core` | `crates/core` | Pure logic: ids, geometry, input events, layout + crossing rule, floor control, session state machine, platform traits, `Ghost`. No I/O, no runtime, no clock. | nothing internal |
+| `cc-ipc` | `crates/ipc` | Daemon ↔ client JSON messages (`Request`/`Response`/`Event`). | `cc-core` |
+| `cc-net` | `crates/net` | iroh endpoint, relay modes, framing, `coord/1` + `input/1` protocols, coordinator service, tickets, mDNS. *(stub)* | `cc-core` |
+| `cc-platform-wayland` | `crates/platform-wayland` | `Platform` via XDG portals + libei (KDE/GNOME). *(stub)* | `cc-core` + OS crates |
+| `cc-overlay` | `crates/overlay` | Ghost cursor overlay, Wayland layer-shell. *(stub)* | `cc-core` + OS crates |
+| `cc-daemon` | `crates/daemon` | Wires everything: platform detection, capture loop, `Floor`, peers, overlay channel, IPC server. *(stub)* | everything |
+| `common-cursor` | `crates/cli` | Binary: `daemon` subcommand + IPC client subcommands. *(stub)* | `cc-daemon`, `cc-ipc` |
+
+`cc-net` and `cc-ipc` never depend on platform crates. Only `cc-daemon` knows everything.
+
+## Modules of `cc-core`
+
+- `id` — `DeviceId` (Ed25519 key bytes, short z-base-32 `Display`).
+- `geometry` — `Point`, `Rect` (half-open containment, `clamp` to the last pixel), `Edge`.
+- `event` — `InputEvent`, `Button`, `Axis` (evdev codes on the wire).
+- `layout` — `Layout`, `DeviceScreens`, `Barrier`, `Layout::crossing` (the crossing rule).
+- `floor` — `Floor` state machine and `Action`s (PLAN.md §6 rules 1–9).
+- `session` — `SessionState` join/trust/layout state machine, argon2 password helpers.
+- `platform` — `Platform`, `Capture`, `Inject`, `CaptureEvent`.
+
+## Data flow
+
+```
+coordinator (SessionState, owns Layout) ──coord/1──▶ every member's daemon
+sender: Capture ─Activated{at}─▶ Layout::crossing ─▶ input/1 Enter/Input ─▶ receiver
+receiver: Floor::{enter,input,disconnect} ─▶ Actions: Inject/Warp (Platform), SendLeave/SendFloor (net), Ghosts (overlay)
+sender on Leave{canvas}: Layout::resolve ─▶ home (Capture::release) or next device (Enter)
+```
+
+## Invariants
+
+- `cc-core` never reads a clock or does I/O: time is a `now: Instant` argument; randomness
+  (session ids, ticket secrets, salts) comes from the caller.
+- Layout: devices unique, numbers finite, monitors of different devices never overlap
+  (`Layout::validate`). Every mutation bumps `Layout::version`; the coordinator rejects edits
+  based on a stale version.
+- Barriers are device-local; ids are only unique within one `Layout::barriers` call (backends
+  must not rely on them across calls, nor on ids the compositor returns).
+- Floor: at most one owner, always a present sender. A sender's held keys/buttons are exactly
+  the presses injected for it and not yet released; releases of anything else are dropped; an
+  owner that leaves or disconnects gets a release injected for everything it held. Handoff
+  only happens when the owner is idle **and** holds nothing.
+- The daemon disarms its own capture while `Floor::has_owner()` (injected motion must not hit
+  local barriers).
+- Secrets (`JoinAuth`, IPC `Secret`) never appear in `Debug` output.
+- Session persistence (`SessionState` serde) omits pending requests and tickets; call
+  `set_all_offline` after loading.
+
+## Checks
+
+`scripts/check.sh [-p crate …]`: fmt, clippy `-D warnings` (strict lints in the root
+`Cargo.toml`), tests, rustdoc `-D warnings`. Parallel agents set `CARGO_TARGET_DIR=target/agent-<n>`.

@@ -1,0 +1,12 @@
+[package]
+name = "cc-overlay"
+description = "Ghost cursor overlay for common-cursor (Wayland layer-shell)."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+cc-core.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "cc-platform-wayland"
+description = "Wayland platform for common-cursor: XDG InputCapture / RemoteDesktop portals + libei."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cc-core.workspace = true
+
+[lints]
+workspace = true

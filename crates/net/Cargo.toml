@@ -1,0 +1,8 @@
+[package]
+name = "cc-net"
+description = "Networking for common-cursor: iroh endpoint, wire protocols, coordinator service, LAN discovery."
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
