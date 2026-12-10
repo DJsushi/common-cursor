@@ -3,6 +3,8 @@ name = "cc-ui"
 description = "common-cursor desktop UI: a thin Tauri bridge to the daemon's IPC socket."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "common-cursor-ui"

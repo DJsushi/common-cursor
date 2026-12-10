@@ -3,6 +3,8 @@ name = "cc-daemon"
 description = "The common-cursor daemon: wires platform, networking, floor control, overlay and IPC."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true

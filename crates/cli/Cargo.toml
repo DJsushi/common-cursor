@@ -3,6 +3,8 @@ name = "common-cursor"
 description = "common-cursor command line: runs the daemon and talks to it over IPC."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "common-cursor"

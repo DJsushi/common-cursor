@@ -3,6 +3,8 @@ name = "cc-ipc"
 description = "IPC messages between the common-cursor daemon and its clients (CLI, UI)."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 cc-core.workspace = true

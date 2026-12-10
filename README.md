@@ -5,9 +5,33 @@ A multi-user software KVM. People join a **session**, arrange their screens on a
 and keyboard there. When several people are on the same PC, one drives the real cursor (the
 **floor owner**) and the others show up as labeled **ghost cursors** on an overlay.
 
-Status: **M1**. It works from the command line on Wayland (KDE Plasma 6 first, GNOME >= 45
-without the overlay). A GUI, a standalone server and other platforms come later (`PLAN.md` §2).
-Design: `PLAN.md`; code map: `ARCHITECTURE.md`.
+Status: **M3**. CLI, desktop UI and standalone server on Wayland (KDE Plasma 6 first, GNOME >= 45
+without the overlay). Other platforms come later (`PLAN.md` §2). Design: `PLAN.md`; code map:
+`ARCHITECTURE.md`.
+
+## Install
+
+Needs Linux with KDE Plasma >= 6.1 on Wayland, Rust (via [rustup](https://rustup.rs)), and these
+build libraries:
+
+```sh
+sudo apt install pkg-config libdbus-1-dev libxkbcommon-dev libwayland-dev    # Debian, Ubuntu
+sudo dnf install pkgconf-pkg-config dbus-devel libxkbcommon-devel wayland-devel  # Fedora
+sudo pacman -S pkgconf dbus libxkbcommon wayland                             # Arch
+```
+
+Then install the daemon and CLI (`common-cursor`), and on a server machine optionally the
+standalone server (`common-cursor-server`):
+
+```sh
+cargo install --locked --git https://github.com/DJsushi/common-cursor common-cursor
+cargo install --locked --git https://github.com/DJsushi/common-cursor cc-server
+```
+
+Start the daemon with `common-cursor daemon` (or the systemd user service below), then use the
+CLI (see "Quick start on two real PCs"). The desktop UI is not installable with cargo because its
+frontend is built with npm: use `nix run github:DJsushi/common-cursor#ui`, or build it from a clone
+as described in "Desktop UI".
 
 ## Build
 

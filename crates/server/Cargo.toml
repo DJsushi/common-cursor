@@ -3,6 +3,8 @@ name = "cc-server"
 description = "common-cursor-server: hosts many common-cursor sessions on one iroh endpoint."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "common-cursor-server"

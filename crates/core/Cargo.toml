@@ -3,6 +3,8 @@ name = "cc-core"
 description = "Pure core logic of common-cursor: events, geometry, layout, floor control, sessions, platform traits."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true

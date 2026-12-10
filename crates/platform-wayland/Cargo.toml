@@ -3,6 +3,8 @@ name = "cc-platform-wayland"
 description = "Wayland platform for common-cursor: XDG InputCapture / RemoteDesktop portals + libei."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
