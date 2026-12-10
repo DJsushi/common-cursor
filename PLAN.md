@@ -9,7 +9,7 @@ Written from scratch. `lan-mouse` (https://github.com/feschber/lan-mouse, GPL-3.
 to learn which portal / Wayland calls are needed, but **no code is copied** from it.
 
 How to use this file:
-- Orchestrator: read §1–§4, then §13 and §14. Read other sections only when a subagent asks.
+- Orchestrator: read §1–§4, then §13 and §14 (M1) or §16 (M2 onward). Read other sections only when a subagent asks.
 - Subagents: read §1–§12 (skim what is not yours) and your own task in §13.
 
 ---
@@ -35,6 +35,7 @@ Agent budget: 6 spawned (5 + the 1 extra); none left.
 ### Next step
 - M1 build is complete: Agents 1–6 done and committed, `check.sh` and `nix flake check` green.
 - After M1 (orchestrator, no agent): daemon auto-rejoin, `DeviceId` as hex in JSON (§5.1).
+- M2–M4 are planned in §16 (rapid mode). Next: orchestrator does the M2 inline prep (§16.2: ts-rs bindings), then spawns the M2 UI agent.
 - Remaining is manual: try the real cursor crossing on hardware (`probe capture`, `probe inject`), the
   interactive `nix run .#vms` GUI, relays, and ghosts with two senders (see "Known facts").
 
@@ -542,3 +543,99 @@ Budget guards: at most 5 spawned agents for M1, plus at most 1 extra for a cross
 - **Pointer acceleration**: if KWin re-accelerates injected relative motion, receiver positions drift; the handoff warp re-syncs. Note it if observed.
 - **Mobile/CGNAT networks**: hole punching often fails, so traffic stays on the relay (tens of ms latency). Expected; shown in `status`.
 - **n0 public relays** are rate-limited and see metadata; offer custom relays prominently.
+
+## 16. M2–M4 plan (rapid mode)
+
+M1 spent 6 agents plus a verification pass. From M2 on the user wants faster progress with the
+same quality bar: fewer, larger agents, shorter specs, and contract-level design only. Agents choose
+their own internals.
+
+### 16.1 Rules (replace §13's rules and §14's runbook from M2 on)
+
+- **Orchestrator** (Opus, this repo's main session) does the contract work itself before
+  spawning. It updates §5–§9 in this file, then makes the type and wire changes in code, with
+  tests. After that it spawns one agent for the bulk work. It fixes small breakages itself. Larger
+  fixes go back to the same agent through `SendMessage`.
+- **Budget:** M2 1 agent, M3 1 agent, M4 2–3 agents. No spare and no verification agent unless
+  something is broken.
+- **Agents** follow the §13 rules: own paths only, `CARGO_TARGET_DIR=target/agent-<n>`, read
+  crate source from the cargo registry, TDD for pure logic, `scripts/check.sh` green.
+  Reports are at most 10 lines.
+- **Quality bar** (unchanged): §11 lints and docs, `check.sh` green before each commit, pure logic
+  tested first. Only `nix flake check` is optional per agent; the orchestrator runs it before the
+  milestone commit.
+- **Commit** after each green agent (Conventional Commits) and update "Status".
+
+### 16.2 M2 — UI (1 agent, Sonnet)
+
+**Orchestrator first (inline):**
+- `ts-rs` 12 derives on every `cc-ipc` type and the `cc-core` types it exposes, behind a `ts`
+  cargo feature (core stays free of it by default). `DeviceId` maps to TS `string` (hex, §5.1).
+  A test exports the bindings to `ui/src/ipc/`, and `check.sh` fails if they are stale.
+- Add the `ui/src-tauri` crate to §3.1. Dependency rule: it depends only on `cc-ipc` and `cc-core`,
+  never on `cc-daemon`.
+
+**Agent (owns `ui/`, `flake.nix` UI parts, README UI section):**
+- Tauri 2.12 + Vue 3 + Vite + TypeScript (strict). `ui/src-tauri` is a workspace member under §11 lints.
+- Rust bridge, kept thin: one `request(body) → response` command over `cc_ipc::Client`. It
+  forwards the `Subscribe` stream as Tauri events and exposes a `snap` command that calls
+  `cc_core::Layout::snap`, so snapping logic is not duplicated in TS. If the socket is missing,
+  it starts `common-cursor daemon` and retries.
+- Views:
+  - **Home:** device, session, members (online, direct or relay path, RTT), floor owner, lock switch.
+  - **Sessions:** LAN list, join by ticket, password prompt.
+  - **Host:** name and policy (approval, tickets, password). **Invite:** ticket with a copy button.
+  - **Layout editor:** drag every device's monitors on the canvas, snap while dragging, offline
+    devices greyed out. `MoveDevice` is sent on drop. A stale version reloads the layout.
+  - **Permissions:** per device `always | ask | never`.
+  - **Prompts:** join requests (approve/deny) and `ControlRequest` (allow once / always / deny,
+    15 s countdown).
+- Tray: lock toggle, show window, quit. Closing the window hides it. Quitting the UI leaves the daemon running.
+- Tests: Vitest for pure TS (canvas-to-view scaling, event reducers). `check.sh` gains
+  `npm --prefix ui run check` (vue-tsc + vitest). No end-to-end UI tests.
+- Nix: devShell gains node and the Tauri/WebKitGTK libs. `packages.ui` builds the app (npm deps
+  through `importNpmLock`, so there is no hash to maintain). The VMs get the UI, so `nix run .#vms`
+  can be tried with it.
+
+### 16.3 M3 — Standalone server and presets (1 agent, Opus)
+
+**Orchestrator first (inline):** design these in §7–§9 and implement the wire, IPC and core
+types with tests:
+- `Hello.proto` goes to 2 (postcard enums are not forward compatible).
+- New coord messages:
+  - member → coordinator: `Create { name, policy }`, `Decide { request, approve }`, `Invite`,
+    `SavePreset { name }`, `ApplyPreset { name }`, `DeletePreset { name }`.
+  - coordinator → member: `JoinRequest(..)` (to owners only), `Ticket(String)`, `Presets(Vec<String>)`,
+    `Closed` (host stopped on purpose: members leave instead of rejoining, see Status).
+- Session **owner**: the creating device. Owners approve joins and create invites remotely. The
+  embedded host is the owner of its own session.
+- Presets in `SessionState` (pure, TDD): named sets of device origins. The coordinator also keeps
+  the last layout per set of online devices and restores it when exactly that set is online again.
+
+**Agent (owns `crates/server`, net/daemon/cli/ui changes for M3, NixOS server module):**
+- Binary `common-cursor-server`: one iroh endpoint and many `Coordinator`s keyed by `SessionId`,
+  dispatched on the first `Join`/`Create`. Every session is persisted.
+- TOML config: `mode = "open" | "private"`, `allow = [device ids]` (private: other devices are
+  refused at connect), state dir, relay mode. Optional embedded `iroh-relay` server (cargo
+  feature `relay`, TLS from cert files or ACME).
+- Daemon: join or create sessions on a server. IPC `ApproveJoin`/`Invite` are routed to the remote
+  coordinator when this device owns a server-hosted session. Handle `Closed`.
+- CLI and UI: preset save/apply/delete, server session creation.
+- Tests: multi-node suite with a server node (create, join by ticket, remote approval, private-mode
+  refusal, preset apply mirrored, remembered layout restored, `Closed` stops rejoin).
+- Nix: `services.common-cursor-server` NixOS module. VM smoke test with a server node only if cheap.
+
+### 16.4 M4 — More platforms (2–3 agents)
+
+Open question for the user before M4: which Windows/macOS machines exist for testing? This
+machine can cross-check Windows (`--target x86_64-pc-windows-gnu`), but it cannot build or test macOS.
+
+- **wlroots/Hyprland · Sonnet.** In `crates/platform-wayland`:
+  - Capture: layer-shell edge surfaces + pointer-constraints + relative-pointer + keyboard-shortcuts-inhibit.
+  - Inject: `wlr-virtual-pointer` + `zwp_virtual_keyboard` (with an xkb keymap).
+  - The overlay already uses layer-shell. Add a Sway or Hyprland VM to `nix run .#vms`.
+- **Windows · Opus.** `crates/platform-windows`: low-level hooks for capture, `SendInput`
+  for inject. The overlay gets a Windows module (layered, topmost, click-through window). IPC uses a
+  named pipe on Windows (cfg in `cc-ipc`). The Tauri build runs on Windows too.
+- **macOS · Opus, only once a Mac is available.** `crates/platform-macos`: `CGEventTap`,
+  `CGEventPost`, overlay `NSWindow`, Accessibility permission flow.
