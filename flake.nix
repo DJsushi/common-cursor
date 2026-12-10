@@ -18,6 +18,23 @@
         pkgs.libxkbcommon
       ];
 
+      # System libraries Tauri 2 links against on Linux.
+      tauriLibs =
+        pkgs: with pkgs; [
+          webkitgtk_4_1
+          gtk3
+          libsoup_3
+          glib
+          cairo
+          pango
+          gdk-pixbuf
+          atk
+          librsvg
+          openssl
+        ];
+      # Loaded with dlopen by the tray icon.
+      uiRuntimeLibs = pkgs: [ pkgs.libayatana-appindicator ];
+
       # The three-VM test (PLAN.md §12.4): `driverInteractive` for `nix run .#vms`, the test
       # itself for `nix flake check`.
       vmTest =
@@ -69,7 +86,10 @@
                 };
                 # KWin logs barrier hits ("Activating input capture, crossing barrier ...").
                 environment.sessionVariables.QT_LOGGING_RULES = "kwin_inputcapture.debug=true";
-                environment.systemPackages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+                environment.systemPackages = with self.packages.${pkgs.stdenv.hostPlatform.system}; [
+                  default
+                  ui
+                ];
 
                 virtualisation = {
                   memorySize = 3072;
@@ -231,6 +251,64 @@
     {
       packages = forAllSystems (pkgs: rec {
         default = common-cursor;
+        # The Tauri UI: the Vite frontend is built first and embedded by Tauri.
+        ui = pkgs.rustPlatform.buildRustPackage {
+          pname = "common-cursor-ui";
+          version = "0.1.0";
+          src = nixpkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = nixpkgs.lib.fileset.unions [
+              ./Cargo.toml
+              ./Cargo.lock
+              ./clippy.toml
+              ./crates
+              ./ui
+            ];
+          };
+          cargoLock.lockFile = ./Cargo.lock;
+          cargoBuildFlags = [
+            "-p"
+            "cc-ui"
+            "--features"
+            "tauri/custom-protocol"
+          ];
+          doCheck = false;
+          # Dependencies come from ui/package-lock.json: no hash to maintain.
+          npmDeps = pkgs.importNpmLock { npmRoot = ./ui; };
+          npmRoot = "ui";
+          nativeBuildInputs = with pkgs; [
+            pkg-config
+            nodejs
+            importNpmLock.npmConfigHook
+            wrapGAppsHook3
+            copyDesktopItems
+          ];
+          buildInputs = tauriLibs pkgs ++ uiRuntimeLibs pkgs;
+          preBuild = ''
+            npm --prefix ui run build
+          '';
+          desktopItems = [
+            (pkgs.makeDesktopItem {
+              name = "common-cursor";
+              desktopName = "common-cursor";
+              comment = "Share your mouse and keyboard between PCs";
+              exec = "common-cursor-ui";
+              icon = "common-cursor";
+              categories = [ "Utility" ];
+            })
+          ];
+          postInstall = ''
+            install -Dm644 ui/src-tauri/icons/icon.png $out/share/icons/hicolor/64x64/apps/common-cursor.png
+          '';
+          # The UI starts `common-cursor daemon` when no daemon runs; the tray needs appindicator.
+          preFixup = ''
+            gappsWrapperArgs+=(
+              --prefix PATH : ${common-cursor}/bin
+              --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (uiRuntimeLibs pkgs)}
+            )
+          '';
+          meta.mainProgram = "common-cursor-ui";
+        };
         common-cursor = pkgs.rustPlatform.buildRustPackage {
           pname = "common-cursor";
           version = "0.1.0";
@@ -241,6 +319,8 @@
               ./Cargo.lock
               ./clippy.toml
               ./crates
+              # A workspace member: Cargo needs its manifest (it is not built here).
+              ./ui/src-tauri
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
@@ -345,16 +425,21 @@
             rustfmt
             rust-analyzer
             pkg-config
+            nodejs
           ];
           # wayland/libxkbcommon: overlay (smithay-client-toolkit). dbus: portal tooling
           # (ashpd/zbus and reis are pure Rust and need no system libraries).
-          buildInputs = with pkgs; [
-            wayland
-            libxkbcommon
-            dbus
-          ];
-          # wayland-client and xkbcommon may be dlopen'ed at runtime.
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
+          # tauriLibs: the UI (`ui/src-tauri`).
+          buildInputs =
+            with pkgs;
+            [
+              wayland
+              libxkbcommon
+              dbus
+            ]
+            ++ tauriLibs pkgs;
+          # wayland-client, xkbcommon and the tray's appindicator may be dlopen'ed at runtime.
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs ++ uiRuntimeLibs pkgs);
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };
       });

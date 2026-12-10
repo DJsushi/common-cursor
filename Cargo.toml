@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "ui/src-tauri"]
+# Plain `cargo build` skips the UI, which needs WebKitGTK; `scripts/check.sh` covers everything.
+default-members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"

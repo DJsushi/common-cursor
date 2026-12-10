@@ -1,0 +1,24 @@
+[package]
+name = "cc-ui"
+description = "common-cursor desktop UI: a thin Tauri bridge to the daemon's IPC socket."
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "common-cursor-ui"
+path = "src/main.rs"
+
+[dependencies]
+# PLAN.md §3.1: only cc-ipc and cc-core, never cc-daemon.
+cc-core.workspace = true
+cc-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2.12", features = ["tray-icon"] }
+tokio = { version = "1", features = ["time", "sync"] }
+
+[build-dependencies]
+tauri-build = "2"
+
+[lints]
+workspace = true
