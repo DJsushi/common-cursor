@@ -1,0 +1,35 @@
+[package]
+name = "cc-server"
+description = "common-cursor-server: hosts many common-cursor sessions on one iroh endpoint."
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "common-cursor-server"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+cc-core.workspace = true
+cc-net.workspace = true
+clap = { version = "4", features = ["derive"] }
+iroh = "1.6"
+iroh-relay = { version = "1.6", features = ["server"], optional = true }
+iroh-tickets = "1.0"
+rand = "0.9"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
+serde.workspace = true
+tokio = { version = "1", features = ["full"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[features]
+# Embedded `iroh-relay` server (`[relay_server]` in the config).
+relay = ["dep:iroh-relay", "dep:rustls"]
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -21,6 +21,7 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 
 [dev-dependencies]
+cc-server.workspace = true
 tempfile = "3"
 
 [lints]

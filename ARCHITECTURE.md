@@ -14,6 +14,7 @@ and which invariants the code relies on. Update it with every structural change.
 | `cc-overlay` | `crates/overlay` | Ghost cursor overlay, Wayland layer-shell. | `cc-core` + OS crates |
 | `cc-daemon` | `crates/daemon` | Wires everything: platform detection, capture loop, `Floor`, peers, overlay channel, IPC server. | everything |
 | `common-cursor` | `crates/cli` | Binary: `daemon` subcommand + IPC client subcommands. | `cc-daemon`, `cc-ipc` |
+| `cc-server` | `crates/server` | Binary `common-cursor-server`: one endpoint, many `Coordinator`s keyed by session id (dispatched on the first `Join`/`Create`), TOML config, private mode, optional embedded `iroh-relay` (feature `relay`). | `cc-net`, `cc-core` (never `cc-daemon`) |
 
 `cc-net` and `cc-ipc` never depend on platform crates. Only `cc-daemon` knows everything.
 
@@ -58,6 +59,9 @@ sender on Leave{canvas}: Layout::resolve ─▶ home (Capture::release) or next 
 - Secrets (`JoinAuth`, IPC `Secret`) never appear in `Debug` output.
 - Session persistence (`SessionState` serde) omits pending requests and tickets; call
   `set_all_offline` after loading.
+- Owners (creator; an embedded coordinator's host always) approve joins and invite. `Closed`
+  ends a session on purpose: members leave and never rejoin; a dropped link without it is
+  redialed. Server-hosted owners get `JoinRequest`s over the link and the daemon keeps them.
 
 ## Checks
 
