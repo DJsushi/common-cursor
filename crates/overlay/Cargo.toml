@@ -7,6 +7,10 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 cc-core.workspace = true
+fontdue = "0.9"
+# No xkbcommon: the overlay takes no keyboard input.
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+tiny-skia = "0.12"
 
 [lints]
 workspace = true
