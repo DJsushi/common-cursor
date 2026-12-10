@@ -36,7 +36,8 @@ Agent budget: 6 spawned (5 + the 1 extra); none left.
 - M1 build is complete: Agents 1–6 done and committed, `check.sh` and `nix flake check` green.
 - After M1 (orchestrator, no agent): daemon auto-rejoin, `DeviceId` as hex in JSON (§5.1).
 - M2 done: prep `f60df0f`, UI agent (Sonnet) `2b4dcd7` + `0c968e2`, orchestrator fix: `Status.permissions` so the UI shows real levels. `check.sh`, `nix build .#ui` and `nix flake check` green. Only compiled, never looked at: every view, the tray, the styling. Run it with `nix run .#ui`.
-- M3: core done by orchestrator (owners, presets, remembered layouts in `SessionState`); contract in §16.3. Next: M3 agent (Opus). Stop before M4 (user, 2026-12-10).
+- M3 done: core `b04c7b8` (orchestrator), agent (Opus) `ac903ce` `81e0939` `b0f72ca` `8ad2608` `a82b214`. `check.sh` and `nix flake check` green (Plasma smoke test + headless `checks.server` VM). Only compiled: embedded relay server (`[relay_server]`), UI create-on-server form and presets panel.
+- Next: M4 (§16.4), on hold until the user has Windows/macOS machines (stopped here as asked, 2026-12-10). wlroots/Hyprland could go first: it needs no extra hardware.
 - M4: the user has no Windows or macOS machine yet (2026-12-10).
 - Remaining is manual: try the real cursor crossing on hardware (`probe capture`, `probe inject`), the
   interactive `nix run .#vms` GUI, relays, and ghosts with two senders (see "Known facts").
@@ -52,7 +53,8 @@ Agent budget: 6 spawned (5 + the 1 extra); none left.
 - Verified on real KDE: `probe monitors`; overlay demo (3 ghosts drawn).
 - Unverified on hardware: warp coordinate space in KWin EIS, whether `Disable` re-emits `Disabled`, double pointer acceleration.
 - Overlay: no fractional scaling; click-through not checked on screen.
-- Daemon: a joined member whose coordinator link drops redials the same address forever (backoff 1 s to 30 s) until `Welcome`, a refusal, or `LeaveSession`; status shows no session meanwhile. A host that stopped on purpose looks the same, so members keep retrying until they leave. Input between `Leave` and the next `Enter` is dropped.
+- Daemon: a joined member whose coordinator link drops redials the same address forever (backoff 1 s to 30 s) until `Welcome`, a refusal, `Closed` or `LeaveSession`; status shows no session meanwhile. Input between `Leave` and the next `Enter` is dropped.
+- M3 open issues: `FromCoord::Error` has no request id, so a waiting server-session `Invite` takes the next error (`shortcut:` in `daemon/src/session.rs`); preset/decide errors on server sessions are only logged; a server cannot delete a session (only embedded `StopHosting` sends `Closed`).
 - `ashpd` 0.14.3 needs the `screencast` feature for `remote_desktop` to compile.
 
 ---
