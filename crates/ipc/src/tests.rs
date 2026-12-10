@@ -34,6 +34,10 @@ fn status() -> Status {
         }),
         floor_owner: Some(dev(3)),
         paths: vec![path()],
+        permissions: vec![DevicePermission {
+            device: dev(2),
+            level: PermissionLevel::Always,
+        }],
     }
 }
 

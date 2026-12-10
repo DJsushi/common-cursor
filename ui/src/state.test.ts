@@ -11,6 +11,7 @@ const status: Status = {
   session: { id: "s", name: "s", hosting: true, members: [], layout: { version: 1, devices: [] } },
   floor_owner: null,
   paths: [],
+  permissions: [],
 };
 const base = { ...initialState(), status };
 

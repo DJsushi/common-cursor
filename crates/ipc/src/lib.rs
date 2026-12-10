@@ -202,6 +202,18 @@ pub struct Status {
     pub floor_owner: Option<DeviceId>,
     /// Network paths to connected peers.
     pub paths: Vec<PeerPath>,
+    /// Control permissions set for devices; any device not listed is `ask`.
+    pub permissions: Vec<DevicePermission>,
+}
+
+/// One device's control permission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DevicePermission {
+    /// The remote device.
+    pub device: DeviceId,
+    /// Its level.
+    pub level: PermissionLevel,
 }
 
 /// The session a daemon is in.

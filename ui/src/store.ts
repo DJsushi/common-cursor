@@ -1,5 +1,5 @@
 // The app's single reactive store: daemon state, actions and the bridge subscription.
-import { reactive, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { call, listenAll, send } from "./api";
 import type { ControlAnswer } from "./ipc/ControlAnswer";
 import type { DeviceId } from "./ipc/DeviceId";
@@ -18,16 +18,10 @@ export const error = ref<string | null>(null);
 /** `Date.now()`, refreshed while the window is open (drives prompt countdowns). */
 export const now = ref(Date.now());
 
-/** Permission levels set from this UI. The daemon cannot report them back (open issue). */
-export const levels = reactive<Record<DeviceId, PermissionLevel>>(loadLevels());
-
-function loadLevels(): Record<DeviceId, PermissionLevel> {
-  try {
-    return JSON.parse(localStorage.getItem("levels") ?? "{}");
-  } catch {
-    return {};
-  }
-}
+/** Control permission per device, from the daemon's status; unlisted devices are `ask`. */
+export const levels = computed<Record<DeviceId, PermissionLevel>>(() =>
+  Object.fromEntries((state.status?.permissions ?? []).map((p) => [p.device, p.level])),
+);
 
 function assign(next: State): void {
   Object.assign(state, next);
@@ -68,14 +62,13 @@ export async function start(): Promise<void> {
   setInterval(() => {
     now.value = Date.now();
     for (const c of state.controlRequests) {
-      if (c.deadline <= now.value) void answerControl(c.request, c.device, "deny");
+      if (c.deadline <= now.value) void answerControl(c.request, "deny");
     }
   }, 250);
 }
 
-export async function answerControl(request: number, device: DeviceId, answer: ControlAnswer): Promise<void> {
+export async function answerControl(request: number, answer: ControlAnswer): Promise<void> {
   assign(withoutControl(state, request));
-  if (answer === "always") setLevel(device, "always", false);
   await run(() => send({ type: "AnswerControl", request, answer }));
 }
 
@@ -84,12 +77,6 @@ export async function decideJoin(id: number, approve: boolean): Promise<void> {
   await run(() => send(approve ? { type: "ApproveJoin", id } : { type: "DenyJoin", id }));
 }
 
-export async function setLevel(device: DeviceId, level: PermissionLevel, notify = true): Promise<void> {
-  levels[device] = level;
-  try {
-    localStorage.setItem("levels", JSON.stringify(levels));
-  } catch {
-    // Storage unavailable: the level is only remembered until the window reloads.
-  }
-  if (notify) await run(() => send({ type: "SetPermission", device, level }));
+export async function setLevel(device: DeviceId, level: PermissionLevel): Promise<void> {
+  await run(() => send({ type: "SetPermission", device, level }));
 }

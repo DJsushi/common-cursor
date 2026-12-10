@@ -35,7 +35,9 @@ Agent budget: 6 spawned (5 + the 1 extra); none left.
 ### Next step
 - M1 build is complete: Agents 1–6 done and committed, `check.sh` and `nix flake check` green.
 - After M1 (orchestrator, no agent): daemon auto-rejoin, `DeviceId` as hex in JSON (§5.1).
-- M2–M4 are planned in §16 (rapid mode). M2 inline prep done: ts-rs bindings in `ui/src/ipc/` (feature `ts`), `SessionId` hex too. Next: M2 UI agent (Sonnet).
+- M2 done: prep `f60df0f`, UI agent (Sonnet) `2b4dcd7` + `0c968e2`, orchestrator fix: `Status.permissions` so the UI shows real levels. `check.sh`, `nix build .#ui` and `nix flake check` green. Only compiled, never looked at: every view, the tray, the styling. Run it with `nix run .#ui`.
+- Next: M3 (§16.3). Stop before M4 (user, 2026-12-10).
+- M4: the user has no Windows or macOS machine yet (2026-12-10).
 - Remaining is manual: try the real cursor crossing on hardware (`probe capture`, `probe inject`), the
   interactive `nix run .#vms` GUI, relays, and ghosts with two senders (see "Known facts").
 
@@ -569,7 +571,7 @@ their own internals.
 - **Quality bar** (unchanged): §11 lints and docs, `check.sh` green before each commit, pure logic
   tested first. Only `nix flake check` is optional per agent; the orchestrator runs it before the
   milestone commit.
-- **Commit** after each green agent (Conventional Commits) and update "Status".
+- **Agents commit as they go:** one Conventional Commit per working step (scaffold, each feature, packaging), each with the touched parts building and their checks green, and the full `check.sh` green before the last one. Stage only their own paths (never `git add -A`), on the current branch, no push. The orchestrator commits its own work and the "Status" update after each agent.
 
 ### 16.2 M2 — UI (1 agent, Sonnet)
 

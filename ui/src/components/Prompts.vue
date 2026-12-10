@@ -16,8 +16,8 @@ import { shortId } from "../state";
       <strong>{{ c.name }}</strong> <span class="muted mono">{{ shortId(c.device) }}</span> wants to control this PC.
       <span class="muted num">Denied in {{ Math.max(0, Math.ceil((c.deadline - now) / 1000)) }} s.</span>
     </div>
-    <button class="primary" @click="answerControl(c.request, c.device, 'allow-once')">Allow once</button>
-    <button @click="answerControl(c.request, c.device, 'always')">Always allow</button>
-    <button class="danger" @click="answerControl(c.request, c.device, 'deny')">Deny</button>
+    <button class="primary" @click="answerControl(c.request, 'allow-once')">Allow once</button>
+    <button @click="answerControl(c.request, 'always')">Always allow</button>
+    <button class="danger" @click="answerControl(c.request, 'deny')">Deny</button>
   </div>
 </template>

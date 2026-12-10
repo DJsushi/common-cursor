@@ -260,6 +260,7 @@ impl Daemon {
     ) -> ResponseBody {
         self.permissions.insert(device, level);
         self.save_permissions();
+        self.emit(Event::StatusChanged(self.status()));
         if level == PermissionLevel::Never && self.incoming.contains_key(&device) {
             let actions = self.floor.disconnect(device);
             self.apply(actions).await;
@@ -297,6 +298,7 @@ impl Daemon {
                 if answer == ControlAnswer::Always {
                     self.permissions.insert(c.device, PermissionLevel::Always);
                     self.save_permissions();
+                    self.emit(Event::StatusChanged(self.status()));
                 }
                 if let Some(p) = self.incoming.get_mut(&c.device) {
                     p.allowed_once = true;

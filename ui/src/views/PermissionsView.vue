@@ -21,7 +21,7 @@ const others = computed(() => state.status?.session?.members.filter((m) => m.dev
             <button
               v-for="o in options"
               :key="o"
-              :class="{ active: levels[m.device] === o }"
+              :class="{ active: (levels[m.device] ?? 'ask') === o }"
               @click="setLevel(m.device, o)"
             >
               {{ o }}
@@ -30,6 +30,6 @@ const others = computed(() => state.status?.session?.members.filter((m) => m.dev
         </tr>
       </tbody>
     </table>
-    <p class="muted">The highlighted level is the last one you set here. Devices you have not set ask first.</p>
+    <p class="muted">Devices you have not set ask first.</p>
   </section>
 </template>

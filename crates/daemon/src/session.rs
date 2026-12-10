@@ -351,6 +351,11 @@ impl Daemon {
                 }),
             floor_owner: self.floor_owner,
             paths: self.paths.values().cloned().collect(),
+            permissions: self
+                .permissions
+                .iter()
+                .map(|(&device, &level)| cc_ipc::DevicePermission { device, level })
+                .collect(),
         }
     }
 
