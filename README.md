@@ -105,6 +105,26 @@ Devices are named by the short id `status` prints. `RUST_LOG=debug` turns on dae
 **Emergency release:** Left Ctrl + Left Shift + Left Alt + Left Meta while your input is being
 sent releases it at once.
 
+## Desktop UI
+
+`ui/` is a Tauri 2 app (Vue 3 + Vite + TypeScript) that talks to the same daemon socket as the CLI.
+It shows the session, members with path and RTT, a drag-to-arrange layout editor (snapping comes
+from `cc-core`), host/join/invite, per-device permissions, and prompts for join requests and
+control requests (15 s, then denied). It starts `common-cursor daemon` if none is running. Closing
+the window hides it to the tray; tray Quit stops only the UI.
+
+```
+nix run .#ui                                  # build and run
+nix develop -c npm --prefix ui install        # once, for development
+nix develop -c npm --prefix ui run dev        # Vite on :5173, then in a second shell:
+nix develop -c cargo run -p cc-ui             # the Tauri shell loads the dev server
+nix develop -c npm --prefix ui run check      # vue-tsc + vitest
+```
+
+`nix run .#vms` installs the UI in every VM (`common-cursor-ui` in the Plasma menu). The UI is a
+workspace member but not a default one: plain `cargo build` skips it so it does not need WebKitGTK;
+`scripts/check.sh` covers it. The TypeScript types in `ui/src/ipc/` are generated, never edit them.
+
 ## Relay modes and privacy
 
 Devices dial each other by public key over iroh (QUIC, end-to-end encrypted). A connection
