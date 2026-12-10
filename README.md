@@ -1,0 +1,165 @@
+# common-cursor
+
+A multi-user software KVM. People join a **session**, arrange their screens on a shared
+**canvas**, and push their mouse cursor off their own screen onto someone else's PC to use mouse
+and keyboard there. When several people are on the same PC, one drives the real cursor (the
+**floor owner**) and the others show up as labeled **ghost cursors** on an overlay.
+
+Status: **M1**. It works from the command line on Wayland (KDE Plasma 6 first, GNOME >= 45
+without the overlay). A GUI, a standalone server and other platforms come later (`PLAN.md` §2).
+Design: `PLAN.md`; code map: `ARCHITECTURE.md`.
+
+## Build
+
+```fish
+nix develop            # Rust toolchain, pkg-config, wayland, libxkbcommon, dbus
+cargo build --release  # binary: target/release/common-cursor
+scripts/check.sh       # fmt, clippy -D warnings, tests, rustdoc -D warnings
+```
+
+Or without a dev shell: `nix build` (result in `./result/bin/common-cursor`) or
+`nix run . -- daemon`. The flake also exports `nixosModules.default`:
+
+```nix
+{
+  imports = [ common-cursor.nixosModules.default ];
+  services.common-cursor.enable = true;   # systemd user service of the graphical session
+  services.common-cursor.relay = "n0";    # or "disabled", or relay URLs
+}
+```
+
+## Try it in VMs
+
+`nix run .#vms` starts an interactive NixOS test driver with three Plasma 6 Wayland VMs
+(`alice`, `bob`, `carol`; autologin as user `demo`, daemon running as a user service, relays
+disabled, firewall off). It needs `/dev/kvm` and a large first build.
+
+```python
+start_all()          # in the driver's Python prompt; three QEMU windows open
+test_script()        # alternatively: run the scripted smoke scenario below
+```
+
+Walkthrough (in each VM, open Konsole; or `alice.shell_interact()` in the driver):
+
+1. On alice: `common-cursor host demo --approval`, then `common-cursor status` (note alice's id).
+2. On bob: `common-cursor sessions` (alice's id and `demo` appear via mDNS), then
+   `common-cursor join <alice-id>`.
+3. On alice: `common-cursor requests`, then `common-cursor approve <request>`.
+4. On bob: `common-cursor permit <alice-id> always` (otherwise bob is asked, see
+   `common-cursor watch`).
+5. On alice: `common-cursor status` shows bob's id; `common-cursor move <bob-id> <x> 0`
+   puts bob's screen right of alice's. New members are placed right of the
+   existing ones, so bob is usually there already (use `move` to rearrange).
+6. The VMs have two mice: the default usb-tablet (absolute) cannot push against an edge. Make
+   the relative one active: in the driver, `print(alice.send_monitor_command("info mice"))`,
+   then `alice.send_monitor_command("mouse_set <index of the virtio mouse>")`. Click into
+   alice's QEMU window to grab the mouse (release with Ctrl+Alt+G) and push right.
+7. The first run shows portal dialogs (Input Capture on alice, Remote Control on bob): accept.
+   The cursor appears on bob; `common-cursor status` on bob shows `driven by <alice-id>`.
+   Do the same from carol into bob to see a ghost cursor.
+
+`nix flake check` runs the scripted smoke test: all three VMs boot Plasma, the daemons start, alice
+hosts, bob joins over mDNS and is approved, bob permits alice and sits right of her. The last
+step (click through the portal dialogs, push alice's cursor right, bob logs `sender entered`)
+only prints a warning when it fails: it did not work yet in the author's runs (see Known limits).
+
+## Quick start on two real PCs
+
+```fish
+common-cursor daemon                     # on both PCs (or enable the NixOS module)
+common-cursor host home --tickets        # PC 1
+common-cursor invite                     # PC 1: prints a ticket (cc1...)
+common-cursor join <ticket>              # PC 2
+common-cursor permit <pc1-id> always     # PC 2: let PC 1 control it
+common-cursor move <pc2-id> 1920 0       # PC 1: put PC 2 right of PC 1 (ids: `status`)
+```
+
+Push the cursor over the right edge of PC 1.
+
+## CLI reference
+
+`common-cursor [--socket PATH] <command>`; the socket defaults to
+`$XDG_RUNTIME_DIR/common-cursor.sock` (mode 0600, same user only).
+
+| Command | What it does |
+|---|---|
+| `daemon [--name N] [--relay R] [--no-mdns] [--no-overlay] [--handoff-ms MS] [--bind ADDR]` | Run the daemon (one per user session). |
+| `status` | Device id, platform backend, session, members with canvas positions, network paths (direct or relay, RTT). |
+| `host NAME [--approval] [--tickets] [--password-stdin]` | Host a session. Join paths: host approval, invite tickets, password (first line of stdin). Resumes a persisted session of that name. |
+| `sessions` | Sessions advertised on the LAN. |
+| `join TARGET [--password-stdin]` | Join by invite ticket (`cc1...`) or by the host id from `sessions`. |
+| `leave` | Leave the session; stops hosting if you host it. |
+| `invite` | Print a one-time, expiring invite ticket for the hosted session. |
+| `requests`, `approve ID`, `deny ID` | Pending join requests. |
+| `move DEVICE X Y` | Put a device's top-left corner at canvas (X, Y). The layout is mirrored to all members. |
+| `permit DEVICE always\|ask\|never` | Whether that device may control this PC (default `ask`). |
+| `lock on\|off` | Kick everyone off this PC and deny all control. |
+| `watch` | Print events; answer control requests (`a <id>` allow once, `A <id>` always, `d <id>` deny). |
+| `answer ID allow-once\|always\|deny` | Answer a control request without `watch`. |
+
+Devices are named by the short id `status` prints. `RUST_LOG=debug` turns on daemon logging.
+
+**Emergency release:** Left Ctrl + Left Shift + Left Alt + Left Meta while your input is being
+sent releases it at once.
+
+## Relay modes and privacy
+
+Devices dial each other by public key over iroh (QUIC, end-to-end encrypted). A connection
+starts through a relay and moves to a direct path (LAN or hole punching) when one works.
+
+| `--relay` | Meaning | Who sees what |
+|---|---|---|
+| `n0` (default) | n0's public relays. Rate-limited, best effort. | The relay operator sees metadata (which keys talk, IP addresses), never content. |
+| `https://relay.example.org` (comma-separated list) | Your own `iroh-relay` server. | Only you. |
+| `disabled` | LAN only; no relay, no internet. Peers are found by mDNS (UDP 5353) or by ticket addresses. | Nobody. |
+
+On mobile or CGNAT networks hole punching often fails and traffic stays on the relay (tens of ms
+latency); `status` shows which path is in use. mDNS discovery can be switched off with `--no-mdns`.
+
+Security rules: only authenticated session members with control permission can inject input;
+invite tickets carry a 128-bit one-time secret and expire; passwords are stored as argon2
+hashes; the device key and IPC socket are mode 0600; locking, a disconnect or a denial releases
+every held key and button.
+
+## Known limits (M1)
+
+- Wayland only (KDE Plasma >= 6.1 for input capture; X11, Windows, macOS, wlroots later).
+- GNOME has no layer-shell by default, so no ghost cursor overlay there.
+- If the local user moves the controlled PC's own mouse, the owner's tracked position drifts
+  until the next handoff warp re-syncs it.
+- No GUI, standalone server, layout presets, clipboard or file transfer.
+- Portal dialogs need a human click on first use (Plasma >= 6.7.1 remembers the choice).
+- KWin's InputCapture is the shakiest part: capture sessions may end on monitor layout changes.
+  The backend recreates them; report it if it stays silent.
+- Pointer acceleration may be applied twice to injected motion on the receiver.
+- VM smoke test: verified up to the join, permission and layout steps. After the Input Capture
+  dialog is allowed in the VM, alice's cursor was not captured; not investigated further
+  (possibly the portal session or barriers, see `probe capture` on a real session).
+
+## Manual checklist for real hardware
+
+Platform probes (KDE Plasma 6 Wayland; portal dialogs need a click). Details:
+`crates/platform-wayland/README.md`.
+
+- [ ] `cargo run -p cc-platform-wayland --example probe -- monitors`: one rect per monitor,
+  logical px, matching System Settings.
+- [ ] `... probe -- capture`: dialog, right-edge `Activated`, input events, emergency chord
+  releases near the edge, second activation, no dialog on rerun, survives a monitor change.
+- [ ] `... probe -- inject`: dialog, 200 px square, warp, `hello` typed, no dialog on rerun,
+  warp onto the second monitor lands exactly.
+- [ ] Note whether injected motion is accelerated twice.
+- [ ] `cargo run -p cc-overlay --example demo`: three labeled ghosts animate, on every output,
+  and clicks pass through them.
+
+End to end, two PCs on the same LAN (`--relay disabled`) and again with a relay:
+
+- [ ] Host, `sessions`, join with approval; join with a ticket; join with a password (wrong
+  password fails); a reused or expired ticket fails.
+- [ ] `move` changes the layout on every member; an offline member keeps its slot.
+- [ ] Push across: cursor, buttons, wheel and typing work on the other PC; leaving back home
+  puts the cursor at the right spot and local input works again.
+- [ ] `permit ... ask`: the owner is asked (`watch`); `never` shows denied; `always` skips asking.
+- [ ] Three PCs: a chained hop A to B to C; two senders on one PC show a ghost for the one
+  without the floor; idle handoff after about 300 ms, and not while a key or button is held.
+- [ ] `lock on` releases everything held; killing the sender daemon mid-drag releases keys.
+- [ ] `status` shows `direct` after a few seconds on a LAN.

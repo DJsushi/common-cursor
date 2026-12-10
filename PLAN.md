@@ -27,7 +27,7 @@ and continues from "Next step". Update it after every agent finishes and after e
 | 4 | `cc-overlay` | sonnet | done, checked | `2b20743` |
 | 3 | `cc-platform-wayland` | opus | done, checked (in `nix develop`) | `5e9ad6e` |
 | 2 | `cc-net`, `cc-daemon`, `cli` | opus | done, full `check.sh` green (in `nix develop`) | `748433f` |
-| 5 | Integration: flake package, VMs, README, full check | sonnet | **running / unverified** | none yet |
+| 5 | Integration: flake package, VMs, README, full check | sonnet | done, `check.sh` green; VM crossing NOT verified (see below) | see git log |
 
 Agent budget: 5 of 5 spawned; 1 extra allowed for a cross-crate fix (unused).
 

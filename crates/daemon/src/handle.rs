@@ -1,6 +1,7 @@
 //! Starting a daemon and talking to it: [`start`] and [`Handle`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use cc_core::floor::Floor;
 use cc_core::layout::Layout;
@@ -143,22 +144,26 @@ pub async fn start(
         )
         .spawn();
 
-    let (monitors, capture) = if let Some(p) = &platform {
+    let platform: Option<Arc<dyn Platform>> = platform.map(Arc::from);
+    let monitors = if let Some(p) = &platform {
         info!(platform = p.name(), "platform backend");
-        let monitors = p
-            .monitors()
+        // Capture can wait for a human (portal dialog): never block startup or IPC on it.
+        let (cp, ctx) = (p.clone(), tx.clone());
+        tokio::spawn(async move {
+            let capture = cp
+                .capture()
+                .await
+                .inspect_err(|e| warn!("capture unavailable: {e:#}"))
+                .ok();
+            let _ = ctx.send(Msg::CaptureReady(capture));
+        });
+        p.monitors()
             .await
             .inspect_err(|e| warn!("reading monitors: {e:#}"))
-            .unwrap_or_default();
-        let capture = p
-            .capture()
-            .await
-            .inspect_err(|e| warn!("capture unavailable: {e:#}"))
-            .ok();
-        (monitors, capture)
+            .unwrap_or_default()
     } else {
         warn!("no platform backend: this device can neither send nor receive input");
-        (Vec::new(), None)
+        Vec::new()
     };
 
     let daemon = Daemon {
@@ -174,7 +179,7 @@ pub async fn start(
         tx: tx.clone(),
         events: events.clone(),
         platform,
-        capture,
+        capture: None,
         inject: None,
         inject_failed: false,
         monitors,

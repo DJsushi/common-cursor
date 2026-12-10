@@ -42,6 +42,9 @@ pub(crate) enum Msg {
     ControlTimeout(u64),
     /// The network path to a peer changed.
     Path(PeerPath),
+    /// The capture backend finished starting (`None` = unavailable). It starts in the
+    /// background because the portal waits for the user to answer a permission dialog.
+    CaptureReady(Option<Box<dyn Capture>>),
     /// Release everything and stop.
     Shutdown(oneshot::Sender<()>),
 }
@@ -115,7 +118,7 @@ pub(crate) struct Daemon {
     /// Events to IPC subscribers.
     pub(crate) events: broadcast::Sender<Event>,
     /// The OS backend.
-    pub(crate) platform: Option<Box<dyn Platform>>,
+    pub(crate) platform: Option<Arc<dyn Platform>>,
     /// Capture backend (sender side).
     pub(crate) capture: Option<Box<dyn Capture>>,
     /// Inject backend, created on first use (receiver side).
@@ -213,6 +216,11 @@ impl Daemon {
             Msg::Path(p) => {
                 self.paths.insert(p.peer, p.clone());
                 self.emit(Event::PathChanged(p));
+            }
+            Msg::CaptureReady(capture) => {
+                self.capture = capture;
+                self.armed = None;
+                self.rearm().await;
             }
             // Handled by `run`.
             Msg::Shutdown(_) => {}
