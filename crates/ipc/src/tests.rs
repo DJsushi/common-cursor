@@ -219,8 +219,8 @@ fn json_tag_shape() {
             level: PermissionLevel::Never
         }),
         format!(
-            r#"{{"type":"SetPermission","device":[{}],"level":"never"}}"#,
-            ["0"; 32].join(",")
+            r#"{{"type":"SetPermission","device":"{}","level":"never"}}"#,
+            "0".repeat(64)
         )
     );
     assert_eq!(
@@ -239,8 +239,8 @@ fn json_tag_shape() {
             rtt_ms: None
         })),
         format!(
-            r#"{{"type":"PathChanged","peer":[{}],"relay":true,"rtt_ms":null}}"#,
-            ["0"; 32].join(",")
+            r#"{{"type":"PathChanged","peer":"{}","relay":true,"rtt_ms":null}}"#,
+            "0".repeat(64)
         )
     );
 }

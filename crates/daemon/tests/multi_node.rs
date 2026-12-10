@@ -601,3 +601,18 @@ async fn emergency_chord_releases_without_forwarding() {
         .await;
     assert!(!l.injected.contains(&key(c3, true)), "{l:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn member_rejoins_when_the_host_comes_back() {
+    let nodes = session(2).await;
+    let (a, b) = (&nodes[0], &nodes[1]);
+    a.ok(RequestBody::LeaveSession).await;
+    b.wait_status("link lost", |s| s.session.is_none()).await;
+    // Hosting the same name resumes the persisted session; B is trusted, so no ticket needed.
+    a.host(tickets()).await;
+    for n in [a, b] {
+        n.wait_status("rejoined", |s| online(s) == 2).await;
+    }
+    b.wait_log("B barrier re-armed", |l| l.barriers.len() == 1)
+        .await;
+}

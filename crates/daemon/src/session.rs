@@ -18,7 +18,7 @@ use cc_net::discovery::{LanAd, advertise};
 use cc_net::link::{self, Link};
 use cc_net::ticket::InviteTicket;
 use cc_net::wire::{FromCoord, ToCoord};
-use cc_net::{ALPN_COORD, Endpoint, RelayConfig};
+use cc_net::{ALPN_COORD, Endpoint, EndpointAddr, RelayConfig};
 use tokio::sync::{broadcast, oneshot};
 use tracing::{info, warn};
 
@@ -26,6 +26,11 @@ use crate::actor::{Daemon, LinkTx, Msg, Session, attach, error};
 
 /// How long to wait for a relay before telling the coordinator our address.
 const ONLINE_WAIT: Duration = Duration::from_secs(3);
+
+/// First wait before redialing a lost coordinator; doubles per failed attempt.
+const REJOIN_MIN: Duration = Duration::from_secs(1);
+/// Longest wait between rejoin attempts.
+const REJOIN_MAX: Duration = Duration::from_secs(30);
 
 impl Daemon {
     /// Host a new session (or resume a persisted one with the same name).
@@ -84,7 +89,7 @@ impl Daemon {
             join.send(&link).await;
             Ok(link)
         };
-        self.open_session(id, name.clone(), connect, None);
+        self.open_session(id, name.clone(), connect, None, None);
         advertise(&self.ep, Some(&LanAd { session: id, name }));
         ResponseBody::Ok
     }
@@ -135,12 +140,13 @@ impl Daemon {
         };
         let (ep, hello) = (self.ep.clone(), self.hello.clone());
         let join = self.join_msgs(id, auth);
+        let rejoin_addr = addr.clone();
         let connect = async move {
             let link = link::connect(&ep, addr, ALPN_COORD, &hello).await?;
             join.send(&link).await;
             Ok(link)
         };
-        self.open_session(id, name, connect, Some(reply));
+        self.open_session(id, name, connect, Some(reply), Some(rejoin_addr));
         Ok(())
     }
 
@@ -162,6 +168,7 @@ impl Daemon {
         name: String,
         connect: F,
         join_reply: Option<oneshot::Sender<ResponseBody>>,
+        rejoin_addr: Option<EndpointAddr>,
     ) where
         F: Future<Output = anyhow::Result<Link<FromCoord, ToCoord>>> + Send + 'static,
     {
@@ -176,7 +183,50 @@ impl Daemon {
             addrs: HashMap::new(),
             coord: LinkTx { generation, tx },
             join_reply,
+            rejoin_addr,
+            rejoin_guard: None,
         });
+    }
+
+    /// The coordinator link dropped after we had joined: redial it with backoff. Trusted
+    /// members rejoin without credentials. The session stays, but not joined, until `Welcome`.
+    async fn start_rejoin(&mut self, addr: EndpointAddr) {
+        warn!("coordinator link lost; rejoining");
+        self.reset_links().await;
+        let generation = self.generation();
+        let (ep, hello) = (self.ep.clone(), self.hello.clone());
+        let Some(id) = self.session.as_ref().map(|s| s.id) else {
+            return;
+        };
+        let join = self.join_msgs(id, JoinAuth::None);
+        let (guard, mut cancelled) = oneshot::channel::<()>();
+        let connect = async move {
+            let mut delay = REJOIN_MIN;
+            loop {
+                tokio::select! {
+                    _ = &mut cancelled => bail!("rejoin cancelled"),
+                    () = tokio::time::sleep(delay) => {}
+                }
+                match link::connect(&ep, addr.clone(), ALPN_COORD, &hello).await {
+                    Ok(link) => {
+                        join.send(&link).await;
+                        return Ok(link);
+                    }
+                    Err(e) => warn!("rejoin failed: {e:#}"),
+                }
+                delay = (delay * 2).min(REJOIN_MAX);
+            }
+        };
+        let tx = attach(&self.tx, connect, move |m| Msg::Coord(generation, m));
+        if let Some(s) = self.session.as_mut() {
+            s.joined = false;
+            s.members.clear();
+            s.addrs.clear();
+            s.layout = Layout::default();
+            s.coord = LinkTx { generation, tx };
+            s.rejoin_guard = Some(guard);
+        }
+        self.emit(Event::StatusChanged(self.status()));
     }
 
     /// Leave the current session (stop hosting if we host it).
@@ -192,13 +242,18 @@ impl Daemon {
         ResponseBody::Ok
     }
 
-    /// Forget the session: drop every link, release capture and held input, disarm.
+    /// Forget the session and drop its links.
     pub(crate) async fn leave_locally(&mut self) {
         if let Some(mut s) = self.session.take()
             && let Some(r) = s.join_reply.take()
         {
             let _ = r.send(error("the session ended before we joined"));
         }
+        self.reset_links().await;
+    }
+
+    /// Drop every peer link, release capture and held input, disarm.
+    async fn reset_links(&mut self) {
         let peers: Vec<DeviceId> = self.incoming.keys().copied().collect();
         for p in peers {
             self.drop_incoming(p).await;
@@ -311,6 +366,13 @@ impl Daemon {
         let reply = s.join_reply.take();
         match msg {
             None => {
+                if s.joined
+                    && self.hosting.is_none()
+                    && let Some(addr) = s.rejoin_addr.clone()
+                {
+                    self.start_rejoin(addr).await;
+                    return;
+                }
                 answer(reply, error("could not reach the session's coordinator"));
                 warn!("coordinator link closed");
                 if let Some(c) = self.hosting.take() {

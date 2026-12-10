@@ -110,6 +110,10 @@ pub(crate) struct Session {
     pub(crate) coord: LinkTx<ToCoord>,
     /// The `Join` request waiting for the coordinator's first answer.
     pub(crate) join_reply: Option<oneshot::Sender<ResponseBody>>,
+    /// Where to redial the coordinator if the link drops (`None` when hosting).
+    pub(crate) rejoin_addr: Option<EndpointAddr>,
+    /// Dropping this cancels a pending rejoin loop.
+    pub(crate) rejoin_guard: Option<oneshot::Sender<()>>,
 }
 
 /// All daemon state.

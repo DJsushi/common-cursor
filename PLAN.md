@@ -34,6 +34,7 @@ Agent budget: 6 spawned (5 + the 1 extra); none left.
 
 ### Next step
 - M1 build is complete: Agents 1–6 done and committed, `check.sh` and `nix flake check` green.
+- After M1 (orchestrator, no agent): daemon auto-rejoin, `DeviceId` as hex in JSON (§5.1).
 - Remaining is manual: try the real cursor crossing on hardware (`probe capture`, `probe inject`), the
   interactive `nix run .#vms` GUI, relays, and ghosts with two senders (see "Known facts").
 
@@ -48,8 +49,7 @@ Agent budget: 6 spawned (5 + the 1 extra); none left.
 - Verified on real KDE: `probe monitors`; overlay demo (3 ghosts drawn).
 - Unverified on hardware: warp coordinate space in KWin EIS, whether `Disable` re-emits `Disabled`, double pointer acceleration.
 - Overlay: no fractional scaling; click-through not checked on screen.
-- Daemon: no auto-rejoin if the coordinator drops; input between `Leave` and the next `Enter` is dropped.
-- `DeviceId` serializes as a 32-number JSON array; consider a hex string before M2 (ts-rs).
+- Daemon: a joined member whose coordinator link drops redials the same address forever (backoff 1 s to 30 s) until `Welcome`, a refusal, or `LeaveSession`; status shows no session meanwhile. A host that stopped on purpose looks the same, so members keep retrying until they leave. Input between `Leave` and the next `Enter` is dropped.
 - `ashpd` 0.14.3 needs the `screencast` feature for `remote_desktop` to compile.
 
 ---
@@ -155,8 +155,10 @@ Logging: `tracing`.
 ### 5.1 Events and geometry
 
 ```rust
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DeviceId(pub [u8; 32]);          // Display: z-base-32 short form, like iroh
+// Serde: 64-char lowercase hex string in human-readable formats (JSON: IPC, session files),
+// raw 32 bytes in binary ones (postcard wire). JSON also accepts the old 32-number array.
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Point { pub x: f64, pub y: f64 }
