@@ -289,3 +289,128 @@ fn join_auth_debug_redacts_secrets() {
     let dbg = format!("{:?}", JoinAuth::Password("hunter2".into()));
     assert!(!dbg.contains("hunter2"));
 }
+
+/// Host plus devices 2 and 3 joined by ticket-free trust (side by side: 0, 1920, 3840).
+fn three(now: Instant) -> SessionState {
+    let mut s = session(JoinPolicy::default(), now);
+    for n in [2, 3] {
+        s.trusted.insert(dev(n));
+        assert_eq!(join(&mut s, n, &JoinAuth::None, now), JoinOutcome::Accepted);
+    }
+    s
+}
+
+/// Canvas origin of `d`.
+fn origin(s: &SessionState, d: DeviceId) -> Point {
+    s.layout().screens(d).unwrap().origin
+}
+
+/// Move `device` to `(x, y)` based on the current version.
+fn mv(s: &mut SessionState, device: DeviceId, x: f64, y: f64) {
+    let version = s.layout().version;
+    s.move_device(device, version, Point::new(x, y)).unwrap();
+}
+
+#[test]
+fn creator_is_owner_and_others_are_not() {
+    let s = three(Instant::now());
+    assert!(s.is_owner(HOST));
+    assert!(!s.is_owner(dev(2)));
+}
+
+#[test]
+fn preset_save_apply_delete() {
+    let mut s = three(Instant::now());
+    s.save_preset("row".into());
+    mv(&mut s, dev(3), 0.0, 1080.0);
+    let before = s.layout().version;
+    s.apply_preset("row").unwrap();
+    assert_eq!(origin(&s, dev(3)), Point::new(3840.0, 0.0));
+    assert_eq!(
+        s.layout().version,
+        before + 1,
+        "one bump for the whole preset"
+    );
+    assert_eq!(s.presets(), vec!["row".to_owned()]);
+    s.delete_preset("row").unwrap();
+    assert_eq!(s.presets(), Vec::<String>::new());
+    assert!(matches!(
+        s.apply_preset("row"),
+        Err(SessionError::UnknownPreset(_))
+    ));
+    assert!(matches!(
+        s.delete_preset("row"),
+        Err(SessionError::UnknownPreset(_))
+    ));
+}
+
+#[test]
+fn preset_skips_devices_no_longer_on_the_canvas() {
+    let mut s = three(Instant::now());
+    s.save_preset("row".into());
+    s.leave(dev(3));
+    mv(&mut s, dev(2), 0.0, 1080.0);
+    s.apply_preset("row").unwrap();
+    assert_eq!(origin(&s, dev(2)), Point::new(1920.0, 0.0));
+    assert!(s.layout().screens(dev(3)).is_none());
+}
+
+#[test]
+fn preset_that_would_overlap_is_rejected_unchanged() {
+    let mut s = three(Instant::now());
+    s.save_preset("row".into());
+    s.leave(dev(3));
+    // dev 4 takes the spot the preset gives dev 2.
+    s.trusted.insert(dev(4));
+    join(&mut s, 4, &JoinAuth::None, Instant::now());
+    mv(&mut s, dev(2), 0.0, 1080.0);
+    mv(&mut s, dev(4), 1920.0, 0.0);
+    let before = s.layout().clone();
+    assert!(matches!(
+        s.apply_preset("row"),
+        Err(SessionError::Layout(_))
+    ));
+    assert_eq!(s.layout(), &before);
+}
+
+#[test]
+fn layout_is_remembered_per_online_set() {
+    let now = Instant::now();
+    let mut s = three(now);
+    mv(&mut s, dev(3), 0.0, 1080.0); // {1,2,3}: 3 below the host
+    s.disconnect(dev(3));
+    mv(&mut s, dev(2), 0.0, 2160.0); // {1,2}: 2 far below
+    // 3 comes back: the {1,2,3} arrangement returns, including 2's old spot.
+    join(&mut s, 3, &JoinAuth::None, now);
+    assert_eq!(origin(&s, dev(3)), Point::new(0.0, 1080.0));
+    assert_eq!(origin(&s, dev(2)), Point::new(1920.0, 0.0));
+    // 3 drops again: the {1,2} arrangement returns.
+    s.disconnect(dev(3));
+    assert_eq!(origin(&s, dev(2)), Point::new(0.0, 2160.0));
+}
+
+#[test]
+fn single_device_sets_are_not_remembered() {
+    let now = Instant::now();
+    let mut s = session(JoinPolicy::default(), now);
+    mv(&mut s, HOST, 500.0, 0.0);
+    assert_eq!(s.remembered, Vec::new());
+}
+
+#[test]
+fn owners_presets_and_memory_persist_and_old_files_load() {
+    let mut s = three(Instant::now());
+    s.save_preset("row".into());
+    mv(&mut s, dev(3), 0.0, 1080.0);
+    let back: SessionState = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert!(back.is_owner(HOST));
+    assert_eq!(back.presets(), vec!["row".to_owned()]);
+    assert_eq!(back.remembered.len(), 1);
+    // A file from before M3 has none of these fields.
+    let mut old: serde_json::Value = serde_json::to_value(&s).unwrap();
+    for k in ["owners", "presets", "remembered"] {
+        old.as_object_mut().unwrap().remove(k);
+    }
+    let old: SessionState = serde_json::from_value(old).unwrap();
+    assert_eq!(old.presets(), Vec::<String>::new());
+}

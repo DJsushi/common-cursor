@@ -36,7 +36,7 @@ Agent budget: 6 spawned (5 + the 1 extra); none left.
 - M1 build is complete: Agents 1–6 done and committed, `check.sh` and `nix flake check` green.
 - After M1 (orchestrator, no agent): daemon auto-rejoin, `DeviceId` as hex in JSON (§5.1).
 - M2 done: prep `f60df0f`, UI agent (Sonnet) `2b4dcd7` + `0c968e2`, orchestrator fix: `Status.permissions` so the UI shows real levels. `check.sh`, `nix build .#ui` and `nix flake check` green. Only compiled, never looked at: every view, the tray, the styling. Run it with `nix run .#ui`.
-- Next: M3 (§16.3). Stop before M4 (user, 2026-12-10).
+- M3: core done by orchestrator (owners, presets, remembered layouts in `SessionState`); contract in §16.3. Next: M3 agent (Opus). Stop before M4 (user, 2026-12-10).
 - M4: the user has no Windows or macOS machine yet (2026-12-10).
 - Remaining is manual: try the real cursor crossing on hardware (`probe capture`, `probe inject`), the
   interactive `nix run .#vms` GUI, relays, and ghosts with two senders (see "Known facts").
@@ -565,7 +565,7 @@ their own internals.
   fixes go back to the same agent through `SendMessage`.
 - **Budget:** M2 1 agent, M3 1 agent, M4 2–3 agents. No spare and no verification agent unless
   something is broken.
-- **Agents** follow the §13 rules: own paths only, `CARGO_TARGET_DIR=target/agent-<n>`, read
+- **Agents** follow the §13 rules: own paths only, the shared `target/` (only one agent runs at a time, so the cache stays warm; parallel agents would use `target/agent-<n>`), read
   crate source from the cargo registry, TDD for pure logic, `scripts/check.sh` green.
   Reports are at most 10 lines.
 - **Quality bar** (unchanged): §11 lints and docs, `check.sh` green before each commit, pure logic
@@ -606,31 +606,66 @@ their own internals.
 
 ### 16.3 M3 — Standalone server and presets (1 agent, Opus)
 
-**Orchestrator first (inline):** design these in §7–§9 and implement the wire, IPC and core
-types with tests:
-- `Hello.proto` goes to 2 (postcard enums are not forward compatible).
-- New coord messages:
-  - member → coordinator: `Create { name, policy }`, `Decide { request, approve }`, `Invite`,
-    `SavePreset { name }`, `ApplyPreset { name }`, `DeletePreset { name }`.
-  - coordinator → member: `JoinRequest(..)` (to owners only), `Ticket(String)`, `Presets(Vec<String>)`,
-    `Closed` (host stopped on purpose: members leave instead of rejoining, see Status).
-- Session **owner**: the creating device. Owners approve joins and create invites remotely. The
-  embedded host is the owner of its own session.
-- Presets in `SessionState` (pure, TDD): named sets of device origins. The coordinator also keeps
-  the last layout per set of online devices and restores it when exactly that set is online again.
+**Done by the orchestrator:** the pure core in `cc_core::session::SessionState`, with tests.
+- `is_owner`: the creator is the owner.
+- Presets: `save_preset`, `apply_preset` (one version bump; refuses an overlapping result),
+  `delete_preset`, `presets`.
+- The last arrangement per set of online devices (two or more) is remembered after every move
+  and preset apply. `join`, `disconnect` and `leave` restore it when exactly that set is online
+  again. Callers compare `layout().version` to know whether to broadcast.
+- Old session files still load (new fields default to empty). This changes the agent's
+  assumption: a session file from before M3 has no owner.
 
-**Agent (owns `crates/server`, net/daemon/cli/ui changes for M3, NixOS server module):**
-- Binary `common-cursor-server`: one iroh endpoint and many `Coordinator`s keyed by `SessionId`,
-  dispatched on the first `Join`/`Create`. Every session is persisted.
-- TOML config: `mode = "open" | "private"`, `allow = [device ids]` (private: other devices are
-  refused at connect), state dir, relay mode. Optional embedded `iroh-relay` server (cargo
-  feature `relay`, TLS from cert files or ACME).
-- Daemon: join or create sessions on a server. IPC `ApproveJoin`/`Invite` are routed to the remote
-  coordinator when this device owns a server-hosted session. Handle `Closed`.
-- CLI and UI: preset save/apply/delete, server session creation.
-- Tests: multi-node suite with a server node (create, join by ticket, remote approval, private-mode
-  refusal, preset apply mirrored, remembered layout restored, `Closed` stops rejoin).
-- Nix: `services.common-cursor-server` NixOS module. VM smoke test with a server node only if cheap.
+**Contract (agent implements; §7–§9 describe M1, this extends them):**
+- `Hello.proto` = 2, because postcard enums are not forward compatible.
+- `common-cursor/coord/1`, member → coordinator, new messages:
+  - `Create { name, policy: NewPolicy { approval, tickets, password: Option<String> }, addr }`.
+    Server only: creates the session (the creator becomes owner and trusted, the password is
+    hashed by the server) and joins the creator, answered like `Join`. An embedded coordinator
+    answers `Rejected { NotAllowed }`.
+  - `Decide { request, approve }` and `Invite`: owner only.
+  - `SavePreset { name }`, `ApplyPreset { name }`, `DeletePreset { name }`: any member.
+- Coordinator → member:
+  - `Welcome` gains `session: SessionId`, `owner: bool` and `presets: Vec<String>`.
+  - New: `JoinRequest(JoinRequest)` (to online owners), `Invite { ticket }` (a normal `cc1…`
+    ticket with the server's address), `Presets(Vec<String>)` (to everyone on change),
+    `Error { message }` (refused owner-only request, unknown or overlapping preset), and
+    `Closed`.
+  - `Closed` means the session ended on purpose (embedded `StopHosting`, or a server deleting
+    it). The member leaves and does not rejoin. This fixes the "retries forever" issue in Status.
+- **Server address:** the server prints an `iroh-tickets` endpoint ticket at startup. Users paste it
+  into `CreateOnServer`. Session invites from a server are ordinary `cc1…` tickets.
+- **Private mode:** connections from devices not on `allow` are closed at accept, before `Hello`.
+  **Open mode:** any device may `Create`; joining follows each session's policy.
+- **IPC (§9):**
+  - New requests: `CreateOnServer { server, name, policy: HostPolicy }`, `SavePreset { name }`,
+    `ApplyPreset { name }`, `DeletePreset { name }`.
+  - `SessionInfo` gains `owner: bool` and `presets: Vec<String>`.
+  - `Invite`, `JoinRequests`, `ApproveJoin` and `DenyJoin` also work for the owner of a
+    server-hosted session: the daemon routes them to the coordinator and keeps the requests it
+    got.
+  - CLI: `create <server-ticket> <name>`, `preset save|apply|delete|list`. UI: a create-on-server
+    form in Host, and a presets panel in the layout editor.
+
+**Agent (owns `crates/server` and the M3 changes in `crates/net`, `crates/daemon`, `crates/ipc`,
+`crates/cli`, `ui/`, `flake.nix`, README; not `crates/core`: ask if it needs a change):**
+- Binary `common-cursor-server` (crate `cc-server`): one iroh endpoint and many `Coordinator`s keyed
+  by `SessionId`, dispatched on the first `Join`/`Create`. Every session is persisted under the
+  state dir. Its key file lives in the state dir.
+- TOML config (`--config`): `state_dir`, `relay` (same modes as the daemon), `mode`, `allow`
+  (hex device ids). Optional embedded `iroh-relay` server behind cargo feature `relay`, with
+  `[relay_server]` hostname and cert/key paths. ACME only if `iroh-relay` makes it trivial.
+- Dependency rule (§3.1): `cc-server` depends on `cc-net` and `cc-core`, never on `cc-daemon`.
+- Tests: the multi-node suite with an in-process server node:
+  - create, then join by ticket;
+  - remote approval by the owner;
+  - private mode refuses an unknown device;
+  - a preset apply is mirrored to everyone;
+  - the remembered layout comes back when a device returns;
+  - `Closed` stops the rejoin loop;
+  - a non-owner's `Decide`/`Invite` gets `Error`.
+- Nix: package `server`, and a `services.common-cursor-server` NixOS module (open firewall UDP
+  port option). A VM smoke test with a server node only if cheap.
 
 ### 16.4 M4 — More platforms (2–3 agents)
 

@@ -13,7 +13,7 @@
 //! Randomness (session ids, ticket secrets, password salts) comes from the caller, so this module
 //! stays deterministic.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -153,6 +153,9 @@ pub enum SessionError {
     /// Password hashing failed.
     #[error("password hashing failed: {0}")]
     Password(String),
+    /// No preset with this name.
+    #[error("no preset named {0:?}")]
+    UnknownPreset(String),
 }
 
 /// A one-time invite secret.
@@ -188,10 +191,31 @@ pub struct SessionState {
     /// Unused invite secrets (not persisted: they expire within minutes).
     #[serde(skip)]
     tickets: Vec<Ticket>,
+    /// Devices that approve joins and create invites: the session's creator.
+    #[serde(default)]
+    owners: BTreeSet<DeviceId>,
+    /// Named layouts: canvas origin per device.
+    #[serde(default)]
+    presets: BTreeMap<String, Vec<(DeviceId, Point)>>,
+    /// Last arrangement per set of online devices, oldest first (at most [`MAX_REMEMBERED`]).
+    #[serde(default)]
+    remembered: Vec<Remembered>,
+}
+
+/// How many online-device sets [`SessionState`] remembers an arrangement for.
+const MAX_REMEMBERED: usize = 32;
+
+/// The arrangement last used while exactly `devices` were online.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Remembered {
+    /// The online devices (at least two).
+    devices: BTreeSet<DeviceId>,
+    /// Their canvas origins.
+    origins: Vec<(DeviceId, Point)>,
 }
 
 impl SessionState {
-    /// A new session. `host` is trusted, so its own daemon joins with [`JoinAuth::None`].
+    /// A new session. `host` is trusted and its owner, so its own daemon joins with [`JoinAuth::None`].
     #[must_use]
     pub fn new(id: SessionId, name: String, policy: JoinPolicy, host: DeviceId) -> Self {
         Self {
@@ -204,6 +228,9 @@ impl SessionState {
             pending: Vec::new(),
             next_request: 0,
             tickets: Vec::new(),
+            owners: BTreeSet::from([host]),
+            presets: BTreeMap::new(),
+            remembered: Vec::new(),
         }
     }
 
@@ -321,23 +348,30 @@ impl SessionState {
                 current: self.layout.version,
             });
         }
-        Ok(self.layout.move_device(device, origin)?)
+        self.layout.move_device(device, origin)?;
+        self.remember();
+        Ok(())
     }
 
     /// A member's connection dropped: it stays a member, offline, and keeps its layout slot.
-    /// A pending request from it is dropped.
+    /// A pending request from it is dropped. May restore the arrangement remembered for the
+    /// remaining online devices: compare [`Layout::version`] before and after to know whether to
+    /// broadcast the layout.
     pub fn disconnect(&mut self, device: DeviceId) {
         if let Some(m) = self.members.iter_mut().find(|m| m.device == device) {
             m.online = false;
         }
         self.pending.retain(|r| r.device != device);
+        self.restore();
     }
 
-    /// A member left on purpose: removed with its layout slot, but still trusted.
+    /// A member left on purpose: removed with its layout slot, but still trusted. May restore a
+    /// remembered arrangement, like [`Self::disconnect`].
     pub fn leave(&mut self, device: DeviceId) {
         self.members.retain(|m| m.device != device);
         self.pending.retain(|r| r.device != device);
         self.layout.remove(device);
+        self.restore();
     }
 
     /// All members, online and offline, in join order.
@@ -370,6 +404,114 @@ impl SessionState {
         &self.layout
     }
 
+    /// Whether `device` owns the session (approves joins, creates invites).
+    #[must_use]
+    pub fn is_owner(&self, device: DeviceId) -> bool {
+        self.owners.contains(&device)
+    }
+
+    /// Preset names, sorted.
+    #[must_use]
+    pub fn presets(&self) -> Vec<String> {
+        self.presets.keys().cloned().collect()
+    }
+
+    /// Save the current arrangement as preset `name` (replacing one with that name).
+    pub fn save_preset(&mut self, name: String) {
+        let origins = self.origins(|_| true);
+        self.presets.insert(name, origins);
+    }
+
+    /// Move every device the preset knows and that is still on the canvas to its saved origin, in
+    /// one layout version.
+    ///
+    /// # Errors
+    /// [`SessionError::UnknownPreset`], or [`SessionError::Layout`] if the result would overlap
+    /// (a device that joined since can sit in the way); the layout is unchanged then.
+    pub fn apply_preset(&mut self, name: &str) -> Result<(), SessionError> {
+        let origins = self
+            .presets
+            .get(name)
+            .ok_or_else(|| SessionError::UnknownPreset(name.to_owned()))?
+            .clone();
+        self.set_origins(&origins)?;
+        self.remember();
+        Ok(())
+    }
+
+    /// Delete preset `name`.
+    ///
+    /// # Errors
+    /// [`SessionError::UnknownPreset`].
+    pub fn delete_preset(&mut self, name: &str) -> Result<(), SessionError> {
+        self.presets
+            .remove(name)
+            .map(|_| ())
+            .ok_or_else(|| SessionError::UnknownPreset(name.to_owned()))
+    }
+
+    /// Canvas origins of the devices on the canvas that pass `keep`.
+    fn origins(&self, keep: impl Fn(DeviceId) -> bool) -> Vec<(DeviceId, Point)> {
+        self.layout
+            .devices
+            .iter()
+            .filter(|d| keep(d.device))
+            .map(|d| (d.device, d.origin))
+            .collect()
+    }
+
+    /// Put the listed devices that are on the canvas at their origins in one version bump. Changes
+    /// nothing if the result is invalid or identical.
+    fn set_origins(&mut self, origins: &[(DeviceId, Point)]) -> Result<(), LayoutError> {
+        let mut next = self.layout.clone();
+        for (device, origin) in origins {
+            if let Some(d) = next.devices.iter_mut().find(|d| d.device == *device) {
+                d.origin = *origin;
+            }
+        }
+        if next.devices == self.layout.devices {
+            return Ok(());
+        }
+        next.validate()?;
+        next.version += 1;
+        self.layout = next;
+        Ok(())
+    }
+
+    /// The devices online right now.
+    fn online(&self) -> BTreeSet<DeviceId> {
+        self.members
+            .iter()
+            .filter(|m| m.online)
+            .map(|m| m.device)
+            .collect()
+    }
+
+    /// Remember the current arrangement for the current online set (two or more devices).
+    fn remember(&mut self) {
+        let devices = self.online();
+        if devices.len() < 2 {
+            return;
+        }
+        let origins = self.origins(|d| devices.contains(&d));
+        self.remembered.retain(|r| r.devices != devices);
+        self.remembered.push(Remembered { devices, origins });
+        if self.remembered.len() > MAX_REMEMBERED {
+            self.remembered.remove(0);
+        }
+    }
+
+    /// Restore the arrangement remembered for the current online set, if any.
+    fn restore(&mut self) {
+        let devices = self.online();
+        if let Some(r) = self.remembered.iter().find(|r| r.devices == devices) {
+            let origins = r.origins.clone();
+            // A memory that no longer fits (a device in the way) is skipped; the next edit
+            // replaces it.
+            let _ = self.set_origins(&origins);
+        }
+    }
+
     /// Make `device` a trusted, online member with a layout slot.
     fn accept(&mut self, device: DeviceId, name: String, color: [u8; 3], monitors: Vec<Rect>) {
         self.trusted.insert(device);
@@ -391,6 +533,7 @@ impl SessionState {
         } else if !monitors.is_empty() {
             self.layout.update_monitors(device, monitors);
         }
+        self.restore();
     }
 
     /// Remove and return a pending request.
