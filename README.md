@@ -29,9 +29,20 @@ cargo install --locked --git https://github.com/DJsushi/common-cursor cc-server
 ```
 
 Start the daemon with `common-cursor daemon` (or the systemd user service below), then use the
-CLI (see "Quick start on two real PCs"). The desktop UI is not installable with cargo because its
-frontend is built with npm: use `nix run github:DJsushi/common-cursor#ui`, or build it from a clone
-as described in "Desktop UI".
+CLI (see "Quick start on two real PCs").
+
+The desktop UI (`common-cursor-ui`) also installs with cargo. Its build runs npm, so it needs
+Node.js and the WebKitGTK libraries as well:
+
+```sh
+sudo apt install nodejs npm libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev  # Debian, Ubuntu
+sudo dnf install nodejs npm webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel     # Fedora
+sudo pacman -S nodejs npm webkit2gtk-4.1 libappindicator-gtk3 librsvg                         # Arch
+cargo install --locked --git https://github.com/DJsushi/common-cursor cc-ui
+```
+
+It starts `common-cursor daemon` itself when none is running (install `common-cursor` first).
+With Nix, `nix run github:DJsushi/common-cursor#ui` needs none of this.
 
 ## Build
 
@@ -141,7 +152,7 @@ the window hides it to the tray; tray Quit stops only the UI.
 nix run .#ui                                  # build and run
 nix develop -c npm --prefix ui install        # once, for development
 nix develop -c npm --prefix ui run dev        # Vite on :5173, then in a second shell:
-nix develop -c cargo run -p cc-ui             # the Tauri shell loads the dev server
+nix develop -c cargo run -p cc-ui --no-default-features   # the Tauri shell loads the dev server
 nix develop -c npm --prefix ui run check      # vue-tsc + vitest
 ```
 

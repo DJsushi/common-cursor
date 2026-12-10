@@ -24,3 +24,9 @@ tauri-build = "2"
 
 [lints]
 workspace = true
+
+[features]
+# Embed the built frontend (`ui/dist`) instead of loading the Vite dev server. On by default so
+# `cargo install` gives a working app; development runs `cargo run -p cc-ui --no-default-features`.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
