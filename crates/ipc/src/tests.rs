@@ -29,8 +29,10 @@ fn status() -> Status {
             id: SessionId([2; 16]),
             name: "office".into(),
             hosting: true,
+            owner: true,
             members: vec![member()],
             layout: layout(),
+            presets: vec!["desk".into()],
         }),
         floor_owner: Some(dev(3)),
         paths: vec![path()],
@@ -125,6 +127,20 @@ fn every_request_round_trips() {
             answer: ControlAnswer::AllowOnce,
         },
         RequestBody::Lock { locked: true },
+        RequestBody::CreateOnServer {
+            server: "endpointabc".into(),
+            name: "office".into(),
+            policy: HostPolicy::default(),
+        },
+        RequestBody::SavePreset {
+            name: "desk".into(),
+        },
+        RequestBody::ApplyPreset {
+            name: "desk".into(),
+        },
+        RequestBody::DeletePreset {
+            name: "desk".into(),
+        },
         RequestBody::Subscribe,
     ];
     for (id, body) in bodies.into_iter().enumerate() {

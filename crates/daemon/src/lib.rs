@@ -17,6 +17,7 @@ mod config;
 pub mod fake;
 mod handle;
 pub mod ipc_server;
+mod owner;
 mod receiver;
 mod sender;
 mod session;

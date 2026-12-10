@@ -1,25 +1,24 @@
 //! Session side of the daemon: hosting, joining, leaving, and what the coordinator tells us.
+//! Owner and preset requests are in `owner`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use cc_core::layout::Layout;
-use cc_core::session::{
-    DEFAULT_TICKET_TTL, JoinAuth, JoinPolicy, SessionId, SessionState, hash_password,
-};
+use cc_core::session::{JoinAuth, JoinPolicy, SessionId, SessionState, hash_password};
 use cc_core::{DeviceId, Point};
 use cc_ipc::{
     Event, HostPolicy, JoinTarget, LanSession, ResponseBody, Secret, SessionInfo, Status,
 };
-use cc_net::coordinator::{Coordinator, load_session};
+use cc_net::coordinator::{Coordinator, load_sessions};
 use cc_net::discovery::{LanAd, advertise};
 use cc_net::link::{self, Link};
 use cc_net::ticket::InviteTicket;
-use cc_net::wire::{FromCoord, ToCoord};
+use cc_net::wire::{FromCoord, NewPolicy, ToCoord};
 use cc_net::{ALPN_COORD, Endpoint, EndpointAddr, RelayConfig};
-use tokio::sync::{broadcast, oneshot};
+use iroh_tickets::endpoint::EndpointTicket;
+use tokio::sync::oneshot;
 use tracing::{info, warn};
 
 use crate::actor::{Daemon, LinkTx, Msg, Session, attach, error};
@@ -51,7 +50,8 @@ impl Daemon {
             password_hash,
         };
         let dir = self.config.state_dir.join("sessions");
-        let state = match find_persisted(&dir, &name) {
+        let persisted = load_sessions(&dir).into_iter().find(|s| s.name == name);
+        let state = match persisted {
             Some(mut s) => {
                 info!(session = %s.id, "resuming persisted session");
                 s.policy = policy;
@@ -64,23 +64,11 @@ impl Daemon {
             state,
             Some(dir.join(format!("{id}.json"))),
             self.hello.clone(),
+            Some(self.ep.clone()),
+            Some(self.me),
         );
         self.coord_slot.set(Some(c.clone()));
         self.hosting = Some(c.clone());
-
-        let mut requests = c.subscribe_requests();
-        let events = self.events.clone();
-        tokio::spawn(async move {
-            loop {
-                match requests.recv().await {
-                    Ok(r) => {
-                        let _ = events.send(Event::JoinRequest(r));
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        });
 
         let (me, hello) = (self.me, self.hello.clone());
         let join = self.join_msgs(id, JoinAuth::None);
@@ -112,7 +100,7 @@ impl Daemon {
         target: JoinTarget,
         password: Option<Secret>,
         reply: oneshot::Sender<ResponseBody>,
-    ) -> Result<(), (oneshot::Sender<ResponseBody>, anyhow::Error)> {
+    ) {
         let resolved = (|| -> anyhow::Result<_> {
             if self.session.is_some() {
                 bail!("already in a session; leave it first");
@@ -131,33 +119,85 @@ impl Daemon {
         })();
         let (addr, id, name, secret) = match resolved {
             Ok(r) => r,
-            Err(e) => return Err((reply, e)),
+            Err(e) => {
+                let _ = reply.send(error(format!("{e:#}")));
+                return;
+            }
         };
         let auth = match (secret, password) {
             (Some(s), _) => JoinAuth::Ticket(s),
             (None, Some(Secret(pw))) => JoinAuth::Password(pw),
             (None, None) => JoinAuth::None,
         };
-        let (ep, hello) = (self.ep.clone(), self.hello.clone());
         let join = self.join_msgs(id, auth);
+        self.dial_session(addr, id, name, join, reply);
+    }
+
+    /// Create a session on a server (its endpoint ticket) and join it as the owner; `reply` is
+    /// answered like for [`Self::join`].
+    pub(crate) fn create_on_server(
+        &mut self,
+        server: &str,
+        name: String,
+        policy: HostPolicy,
+        reply: oneshot::Sender<ResponseBody>,
+    ) {
+        if self.session.is_some() {
+            let _ = reply.send(error("already in a session; leave it first"));
+            return;
+        }
+        let addr = match server.trim().parse::<EndpointTicket>() {
+            Ok(t) => EndpointAddr::from(t),
+            Err(e) => {
+                let _ = reply.send(error(format!("invalid server ticket: {e}")));
+                return;
+            }
+        };
+        let policy = NewPolicy {
+            approval: policy.approval,
+            tickets: policy.tickets,
+            password: policy.password.map(|Secret(pw)| pw),
+        };
+        let create = self.first_msgs(move |addr| ToCoord::Create { name, policy, addr });
+        // The real id arrives with `Welcome`.
+        self.dial_session(addr, SessionId([0; 16]), String::new(), create, reply);
+    }
+
+    /// Dial a remote coordinator, send `first` and record the session.
+    fn dial_session(
+        &mut self,
+        addr: EndpointAddr,
+        id: SessionId,
+        name: String,
+        first: JoinMsgs,
+        reply: oneshot::Sender<ResponseBody>,
+    ) {
+        let (ep, hello) = (self.ep.clone(), self.hello.clone());
         let rejoin_addr = addr.clone();
         let connect = async move {
             let link = link::connect(&ep, addr, ALPN_COORD, &hello).await?;
-            join.send(&link).await;
+            first.send(&link).await;
             Ok(link)
         };
         self.open_session(id, name, connect, Some(reply), Some(rejoin_addr));
-        Ok(())
     }
 
-    /// The first messages of a fresh coordinator link.
+    /// `Monitors` then `Join`: the first messages of a fresh coordinator link.
     fn join_msgs(&self, session: SessionId, auth: JoinAuth) -> JoinMsgs {
+        self.first_msgs(move |addr| ToCoord::Join {
+            session,
+            auth,
+            addr,
+        })
+    }
+
+    /// `Monitors` then the message `msg` builds from our address.
+    fn first_msgs(&self, msg: impl FnOnce(EndpointAddr) -> ToCoord + Send + 'static) -> JoinMsgs {
         JoinMsgs {
             ep: self.ep.clone(),
             wait: self.config.relay != RelayConfig::Disabled,
             monitors: self.monitors.clone(),
-            session,
-            auth,
+            msg: Box::new(msg),
         }
     }
 
@@ -185,6 +225,10 @@ impl Daemon {
             join_reply,
             rejoin_addr,
             rejoin_guard: None,
+            owner: false,
+            presets: Vec::new(),
+            requests: Vec::new(),
+            invite_reply: None,
         });
     }
 
@@ -269,38 +313,6 @@ impl Daemon {
         self.emit(Event::StatusChanged(self.status()));
     }
 
-    /// Create an invite ticket for the hosted session.
-    pub(crate) fn invite(&self) -> ResponseBody {
-        let Some(c) = &self.hosting else {
-            return error("not hosting a session");
-        };
-        let secret = c.accepts_tickets().then(|| {
-            let s: [u8; 16] = rand::random();
-            c.add_ticket(s, Instant::now() + DEFAULT_TICKET_TTL);
-            s
-        });
-        let ticket = InviteTicket {
-            addr: self.ep.addr(),
-            session: c.id(),
-            secret,
-        };
-        ResponseBody::Ticket {
-            ticket: ticket.to_string(),
-        }
-    }
-
-    /// Approve or deny a join request of the hosted session.
-    pub(crate) fn decide_join(&self, id: u64, approve: bool) -> ResponseBody {
-        let Some(c) = &self.hosting else {
-            return error("not hosting a session");
-        };
-        let r = if approve { c.approve(id) } else { c.deny(id) };
-        match r {
-            Ok(()) => ResponseBody::Ok,
-            Err(e) => error(e.to_string()),
-        }
-    }
-
     /// Ask the coordinator to move a device.
     pub(crate) fn move_device(&self, device: DeviceId, origin: Point) -> ResponseBody {
         match &self.session {
@@ -346,8 +358,10 @@ impl Daemon {
                     id: s.id,
                     name: s.name.clone(),
                     hosting: self.hosting.is_some(),
+                    owner: s.owner,
                     members: s.members.clone(),
                     layout: s.layout.clone(),
+                    presets: s.presets.clone(),
                 }),
             floor_owner: self.floor_owner,
             paths: self.paths.values().cloned().collect(),
@@ -395,17 +409,55 @@ impl Daemon {
                 info!("waiting for the host's approval");
             }
             Some(FromCoord::Welcome {
+                session,
                 session_name,
                 members,
                 layout,
+                owner,
+                presets,
             }) => {
                 answer(reply, ResponseBody::Ok);
-                info!(session = %session_name, "joined");
+                info!(%session, name = %session_name, owner, "joined");
                 s.joined = true;
+                s.id = session;
                 s.name = session_name;
+                s.owner = owner;
+                s.presets = presets;
+                // The coordinator sends an owner every waiting request after `Welcome`.
+                s.requests.clear();
                 self.set_members(members).await;
                 self.set_layout(layout).await;
                 self.emit(Event::StatusChanged(self.status()));
+            }
+            Some(FromCoord::Closed) => {
+                answer(reply, error("the session was closed"));
+                info!("the session was closed");
+                self.leave_locally().await;
+            }
+            Some(FromCoord::JoinRequest(r)) => {
+                s.join_reply = reply;
+                // A hosted session's requests are read from its coordinator directly.
+                if self.hosting.is_none() {
+                    s.requests.retain(|q| q.id != r.id);
+                    s.requests.push(r.clone());
+                }
+                self.emit(Event::JoinRequest(r));
+            }
+            Some(FromCoord::Invite { ticket }) => {
+                s.join_reply = reply;
+                answer(s.invite_reply.take(), ResponseBody::Ticket { ticket });
+            }
+            Some(FromCoord::Presets(p)) => {
+                s.join_reply = reply;
+                s.presets = p;
+                self.emit(Event::StatusChanged(self.status()));
+            }
+            Some(FromCoord::Error { message }) => {
+                s.join_reply = reply;
+                warn!("coordinator refused a request: {message}");
+                // shortcut: errors carry no request id; one waiting `Invite` takes the next
+                // error. Add ids to the protocol if more requests start waiting for answers.
+                answer(s.invite_reply.take(), error(message));
             }
             Some(FromCoord::Members(m)) => {
                 s.join_reply = reply;
@@ -464,21 +516,6 @@ impl Daemon {
     }
 }
 
-/// A persisted session named `name` in `dir`, if any.
-fn find_persisted(dir: &std::path::Path, name: &str) -> Option<SessionState> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    entries
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .filter_map(|p: PathBuf| {
-            load_session(&p)
-                .inspect_err(|e| warn!("ignoring {}: {e:#}", p.display()))
-                .ok()
-        })
-        .find(|s| s.name == name)
-}
-
 /// Answer a pending `Join` request, if any.
 fn answer(reply: Option<oneshot::Sender<ResponseBody>>, r: ResponseBody) {
     if let Some(reply) = reply {
@@ -486,18 +523,16 @@ fn answer(reply: Option<oneshot::Sender<ResponseBody>>, r: ResponseBody) {
     }
 }
 
-/// `Monitors` then `Join`, the first messages on a coordinator link.
+/// The first messages on a coordinator link: `Monitors`, then `Join` or `Create`.
 struct JoinMsgs {
-    /// Our endpoint (its address goes into `Join`).
+    /// Our endpoint (its address goes into the message).
     ep: Endpoint,
     /// Give the endpoint a moment to reach its relay first, so the address is complete.
     wait: bool,
     /// Our monitors.
     monitors: Vec<cc_core::Rect>,
-    /// The session.
-    session: SessionId,
-    /// Credentials.
-    auth: JoinAuth,
+    /// Builds the `Join` or `Create` from our address.
+    msg: Box<dyn FnOnce(EndpointAddr) -> ToCoord + Send>,
 }
 
 impl JoinMsgs {
@@ -507,10 +542,6 @@ impl JoinMsgs {
             let _ = tokio::time::timeout(ONLINE_WAIT, self.ep.online()).await;
         }
         let _ = link.tx.send(ToCoord::Monitors(self.monitors));
-        let _ = link.tx.send(ToCoord::Join {
-            session: self.session,
-            auth: self.auth,
-            addr: self.ep.addr(),
-        });
+        let _ = link.tx.send((self.msg)(self.ep.addr()));
     }
 }

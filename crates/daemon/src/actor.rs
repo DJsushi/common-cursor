@@ -114,6 +114,14 @@ pub(crate) struct Session {
     pub(crate) rejoin_addr: Option<EndpointAddr>,
     /// Dropping this cancels a pending rejoin loop.
     pub(crate) rejoin_guard: Option<oneshot::Sender<()>>,
+    /// We own the session (from `Welcome`).
+    pub(crate) owner: bool,
+    /// Layout preset names.
+    pub(crate) presets: Vec<String>,
+    /// Join requests the coordinator sent us as an owner (sessions we do not host).
+    pub(crate) requests: Vec<cc_core::session::JoinRequest>,
+    /// An `Invite` request waiting for the coordinator's ticket.
+    pub(crate) invite_reply: Option<oneshot::Sender<ResponseBody>>,
 }
 
 /// All daemon state.
@@ -255,23 +263,22 @@ impl Daemon {
             RequestBody::Host { name, policy } => self.host(name, &policy),
             RequestBody::StopHosting => self.stop_hosting().await,
             RequestBody::Sessions => self.lan_sessions(),
-            RequestBody::Join { target, password } => match self.join(target, password, reply) {
-                Ok(()) => return,
-                Err((reply, e)) => {
-                    let _ = reply.send(error(format!("{e:#}")));
-                    return;
-                }
-            },
+            RequestBody::Join { target, password } => {
+                return self.join(target, password, reply);
+            }
+            RequestBody::CreateOnServer {
+                server,
+                name,
+                policy,
+            } => return self.create_on_server(&server, name, policy, reply),
             RequestBody::LeaveSession => self.leave_session().await,
-            RequestBody::Invite => self.invite(),
-            RequestBody::JoinRequests => match &self.hosting {
-                Some(c) => ResponseBody::JoinRequests {
-                    requests: c.pending(),
-                },
-                None => error("not hosting a session"),
-            },
+            RequestBody::Invite => return self.invite(reply),
+            RequestBody::JoinRequests => self.join_requests(),
             RequestBody::ApproveJoin { id } => self.decide_join(id, true),
             RequestBody::DenyJoin { id } => self.decide_join(id, false),
+            RequestBody::SavePreset { name } => self.preset(ToCoord::SavePreset { name }),
+            RequestBody::ApplyPreset { name } => self.preset(ToCoord::ApplyPreset { name }),
+            RequestBody::DeletePreset { name } => self.preset(ToCoord::DeletePreset { name }),
             RequestBody::MoveDevice { device, origin } => self.move_device(device, origin),
             RequestBody::SetPermission { device, level } => {
                 self.set_permission(device, level).await

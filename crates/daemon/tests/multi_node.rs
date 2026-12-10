@@ -603,16 +603,18 @@ async fn emergency_chord_releases_without_forwarding() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn member_rejoins_when_the_host_comes_back() {
+async fn closed_session_is_not_rejoined() {
     let nodes = session(2).await;
     let (a, b) = (&nodes[0], &nodes[1]);
-    a.ok(RequestBody::LeaveSession).await;
-    b.wait_status("link lost", |s| s.session.is_none()).await;
-    // Hosting the same name resumes the persisted session; B is trusted, so no ticket needed.
+    a.ok(RequestBody::StopHosting).await;
+    b.wait_status("closed", |s| s.session.is_none()).await;
+    // Not even a rejoin loop is left: B is out of the session.
+    assert!(matches!(
+        b.req(RequestBody::LeaveSession).await,
+        ResponseBody::Error { .. }
+    ));
+    // Hosting the same name again resumes the persisted session, but B does not come back.
     a.host(tickets()).await;
-    for n in [a, b] {
-        n.wait_status("rejoined", |s| online(s) == 2).await;
-    }
-    b.wait_log("B barrier re-armed", |l| l.barriers.len() == 1)
-        .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(online(&a.status().await), 1);
 }

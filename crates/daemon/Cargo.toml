@@ -13,6 +13,7 @@ cc-net.workspace = true
 cc-overlay.workspace = true
 cc-platform-wayland.workspace = true
 iroh = "1.6"
+iroh-tickets = "1.0"
 rand = "0.9"
 serde.workspace = true
 serde_json.workspace = true

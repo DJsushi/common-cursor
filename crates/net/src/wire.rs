@@ -1,14 +1,17 @@
 //! Wire messages of both protocols (PLAN.md §8). Encoded with `postcard` inside
 //! [`framing`](crate::framing) frames; the first message both ways on every stream is [`Hello`].
 
+use std::fmt;
+
 use cc_core::layout::Layout;
-use cc_core::session::{JoinAuth, Member, RejectReason, SessionId};
+use cc_core::session::{JoinAuth, JoinRequest, Member, RejectReason, SessionId};
 use cc_core::{DeviceId, InputEvent, Point, Rect};
 use iroh::EndpointAddr;
 use serde::{Deserialize, Serialize};
 
-/// Protocol version sent in [`Hello`]; a mismatch closes the stream.
-pub const PROTO_VERSION: u16 = 1;
+/// Protocol version sent in [`Hello`]; a mismatch closes the stream. Bump it on every message
+/// change: postcard enums are not forward compatible.
+pub const PROTO_VERSION: u16 = 2;
 
 /// First message on every stream, both ways.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +51,62 @@ pub enum ToCoord {
     },
     /// Leave the session on purpose (the layout slot is removed).
     Leave,
+    /// Create a session and join it as its owner (server only; an embedded coordinator answers
+    /// `Rejected { NotAllowed }`). Answered like [`ToCoord::Join`].
+    Create {
+        /// Session display name.
+        name: String,
+        /// Who may join.
+        policy: NewPolicy,
+        /// This device's current address.
+        addr: EndpointAddr,
+    },
+    /// Approve or deny a pending join request (owner only).
+    Decide {
+        /// The request id.
+        request: u64,
+        /// `true` = approve.
+        approve: bool,
+    },
+    /// Create an invite ticket (owner only); answered with [`FromCoord::Invite`].
+    Invite,
+    /// Save the current arrangement as a named preset.
+    SavePreset {
+        /// Preset name.
+        name: String,
+    },
+    /// Apply a preset.
+    ApplyPreset {
+        /// Preset name.
+        name: String,
+    },
+    /// Delete a preset.
+    DeletePreset {
+        /// Preset name.
+        name: String,
+    },
+}
+
+/// Join policy of a session created on a server; the server hashes the password.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPolicy {
+    /// Unknown devices wait for an owner's approval.
+    pub approval: bool,
+    /// Invite tickets are accepted.
+    pub tickets: bool,
+    /// Session password in plain text (the transport is encrypted).
+    pub password: Option<String>,
+}
+
+impl fmt::Debug for NewPolicy {
+    /// Never prints the password.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewPolicy")
+            .field("approval", &self.approval)
+            .field("tickets", &self.tickets)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 /// Coordinator → member (`common-cursor/coord/1`).
@@ -55,12 +114,18 @@ pub enum ToCoord {
 pub enum FromCoord {
     /// The device is a member now.
     Welcome {
+        /// Session id (new to a device that created the session).
+        session: SessionId,
         /// Session display name.
         session_name: String,
         /// All members.
         members: Vec<Member>,
         /// The canvas.
         layout: Layout,
+        /// The device owns the session (approves joins, creates invites).
+        owner: bool,
+        /// Preset names.
+        presets: Vec<String>,
     },
     /// Waiting for the host's approval.
     Pending,
@@ -75,6 +140,22 @@ pub enum FromCoord {
     Layout(Layout),
     /// Addresses of the online members, so members can dial each other without DNS.
     Peers(Vec<EndpointAddr>),
+    /// A device asks to join (sent to online owners).
+    JoinRequest(JoinRequest),
+    /// Answer to [`ToCoord::Invite`].
+    Invite {
+        /// A `cc1…` invite ticket.
+        ticket: String,
+    },
+    /// Preset names changed.
+    Presets(Vec<String>),
+    /// A request was refused (not the owner, unknown or overlapping preset, …).
+    Error {
+        /// Human-readable reason.
+        message: String,
+    },
+    /// The session ended on purpose: leave and do not rejoin.
+    Closed,
 }
 
 /// Sender → receiver (`common-cursor/input/1`).

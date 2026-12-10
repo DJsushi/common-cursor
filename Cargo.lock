@@ -581,6 +581,7 @@ dependencies = [
  "cc-overlay",
  "cc-platform-wayland",
  "iroh",
+ "iroh-tickets",
  "rand 0.9.5",
  "serde",
  "serde_json",

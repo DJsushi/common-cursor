@@ -1,10 +1,14 @@
 //! The coordinator service: networking, broadcasting and persistence around
-//! [`SessionState`] (PLAN.md §7).
+//! [`SessionState`] (PLAN.md §7, §16.3).
 //!
 //! Every member, the host's own daemon included, talks to the coordinator through a
 //! [`Link`]: remote members over `common-cursor/coord/1`, the host in-process
 //! ([`Coordinator::connect_local`]). The coordinator pushes members, layout and peer addresses
 //! to every online member after each change, and persists the state after each change.
+//!
+//! The same type serves an embedded session (one per daemon) and every session of a
+//! `common-cursor-server`. Owners (the creator, and an embedded coordinator's host) approve
+//! joins and create invites; any member edits the layout and its presets.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,18 +17,18 @@ use std::time::Instant;
 
 use anyhow::Context;
 use cc_core::DeviceId;
-use cc_core::session::{JoinOutcome, JoinRequest, RejectReason, SessionId, SessionState};
-use iroh::EndpointAddr;
+use cc_core::session::{
+    DEFAULT_TICKET_TTL, JoinOutcome, JoinRequest, RejectReason, SessionId, SessionState,
+};
 use iroh::endpoint::{Connection, VarInt};
 use iroh::protocol::{AcceptError, ProtocolHandler};
-use tokio::sync::{broadcast, mpsc};
+use iroh::{Endpoint, EndpointAddr};
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::link::{self, Link};
+use crate::ticket::InviteTicket;
 use crate::wire::{FromCoord, Hello, ToCoord};
-
-/// A coordinator-side link to one member.
-type MemberLink = Link<ToCoord, FromCoord>;
 
 /// The open link of a member (or a device waiting for approval).
 #[derive(Debug)]
@@ -56,6 +60,8 @@ struct JoinMsg<'a> {
 struct Inner {
     /// The session.
     state: SessionState,
+    /// The embedded host: always an owner (session files from before M3 have none).
+    host: Option<DeviceId>,
     /// Online members.
     links: HashMap<DeviceId, Conn>,
     /// Devices waiting for the host's approval.
@@ -77,18 +83,25 @@ pub struct Coordinator {
     persist: Option<PathBuf>,
     /// Hello sent to members (the host's name and color).
     hello: Hello,
-    /// New join requests, for the host's UI.
-    requests: broadcast::Sender<JoinRequest>,
+    /// The endpoint invite tickets point to (`None` = no invites).
+    ep: Option<Endpoint>,
 }
 
 impl Coordinator {
-    /// A coordinator for `state`, persisted to `persist` after every change.
+    /// A coordinator for `state`, persisted to `persist` after every change. Invites point to
+    /// `ep`. `host` is the embedded host's device, an owner whatever the state says.
     #[must_use]
-    pub fn new(state: SessionState, persist: Option<PathBuf>, hello: Hello) -> Arc<Self> {
-        let (requests, _) = broadcast::channel(16);
+    pub fn new(
+        state: SessionState,
+        persist: Option<PathBuf>,
+        hello: Hello,
+        ep: Option<Endpoint>,
+        host: Option<DeviceId>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(Inner {
                 state,
+                host,
                 links: HashMap::new(),
                 waiting: HashMap::new(),
                 addrs: HashMap::new(),
@@ -97,7 +110,7 @@ impl Coordinator {
             }),
             persist,
             hello,
-            requests,
+            ep,
         })
     }
 
@@ -113,27 +126,31 @@ impl Coordinator {
         self.lock().state.name.clone()
     }
 
-    /// Whether the session accepts invite ticket secrets.
-    #[must_use]
-    pub fn accepts_tickets(&self) -> bool {
-        self.lock().state.policy.tickets
-    }
-
-    /// Register a one-time invite secret.
-    pub fn add_ticket(&self, secret: [u8; 16], expires: Instant) {
-        self.lock().state.add_ticket(secret, expires);
-    }
-
-    /// Join requests waiting for the host.
+    /// Join requests waiting for an owner.
     #[must_use]
     pub fn pending(&self) -> Vec<JoinRequest> {
         self.lock().state.pending().to_vec()
     }
 
-    /// New join requests as they arrive.
-    #[must_use]
-    pub fn subscribe_requests(&self) -> broadcast::Receiver<JoinRequest> {
-        self.requests.subscribe()
+    /// A `cc1…` invite ticket pointing to this coordinator's endpoint, with a fresh one-time
+    /// secret if the session accepts tickets.
+    ///
+    /// # Errors
+    /// The coordinator has no endpoint.
+    pub fn invite(&self) -> anyhow::Result<String> {
+        let ep = self.ep.as_ref().context("this coordinator cannot invite")?;
+        let mut g = self.lock();
+        let secret = g.state.policy.tickets.then(|| {
+            let s: [u8; 16] = rand::random();
+            g.state.add_ticket(s, Instant::now() + DEFAULT_TICKET_TTL);
+            s
+        });
+        let ticket = InviteTicket {
+            addr: ep.addr(),
+            session: g.state.id,
+            secret,
+        };
+        Ok(ticket.to_string())
     }
 
     /// Approve a pending request: the device becomes a trusted member and is welcomed.
@@ -167,10 +184,13 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Stop: close every member link and refuse new ones.
+    /// End the session on purpose: every member gets `Closed`, links close, new ones are refused.
     pub fn close(&self) {
         let mut g = self.lock();
         g.closed = true;
+        for c in g.links.values().chain(g.waiting.values()) {
+            let _ = c.tx.send(FromCoord::Closed);
+        }
         g.links.clear();
         g.waiting.clear();
     }
@@ -185,7 +205,8 @@ impl Coordinator {
     }
 
     /// Serve one member link until it ends.
-    async fn serve(self: Arc<Self>, link: MemberLink) {
+    #[allow(clippy::too_many_lines)] // one flat match over the protocol's messages
+    pub async fn serve(self: Arc<Self>, link: Link<ToCoord, FromCoord>) {
         let Link {
             peer,
             hello,
@@ -206,6 +227,7 @@ impl Coordinator {
         while let Some(msg) = rx.recv().await {
             let mut g = self.lock();
             let linked = g.links.get(&peer).is_some_and(|c| c.id == conn_id);
+            let owner = linked && g.is_owner(peer);
             match msg {
                 ToCoord::Monitors(m) => {
                     monitors.clone_from(&m);
@@ -232,6 +254,15 @@ impl Coordinator {
                         break;
                     }
                 }
+                ToCoord::Create { .. } => {
+                    // Only a server creates sessions, before a coordinator exists.
+                    if let Some(tx) = tx.take() {
+                        let _ = tx.send(FromCoord::Rejected {
+                            reason: RejectReason::NotAllowed,
+                        });
+                        break;
+                    }
+                }
                 ToCoord::MoveDevice {
                     base_version,
                     device,
@@ -249,6 +280,59 @@ impl Coordinator {
                             info!(%peer, "layout edit rejected: {e}");
                             let layout = g.state.layout().clone();
                             g.send(peer, FromCoord::Layout(layout));
+                        }
+                    }
+                }
+                ToCoord::Decide { request, approve } if owner => {
+                    drop(g);
+                    let r = if approve {
+                        self.approve(request)
+                    } else {
+                        self.deny(request)
+                    };
+                    if let Err(e) = r {
+                        self.lock().send(peer, error(e));
+                    }
+                }
+                ToCoord::Invite if owner => {
+                    drop(g);
+                    let msg = match self.invite() {
+                        Ok(ticket) => FromCoord::Invite { ticket },
+                        Err(e) => error(e),
+                    };
+                    self.lock().send(peer, msg);
+                }
+                ToCoord::Decide { .. } | ToCoord::Invite => {
+                    if linked {
+                        g.send(peer, error("only the session owner can do this"));
+                    }
+                }
+                ToCoord::SavePreset { name } => {
+                    if linked {
+                        g.state.save_preset(name);
+                        g.broadcast_presets();
+                        self.save(&g);
+                    }
+                }
+                ToCoord::ApplyPreset { name } => {
+                    if linked {
+                        match g.state.apply_preset(&name) {
+                            Ok(()) => {
+                                g.broadcast();
+                                self.save(&g);
+                            }
+                            Err(e) => g.send(peer, error(e)),
+                        }
+                    }
+                }
+                ToCoord::DeletePreset { name } => {
+                    if linked {
+                        match g.state.delete_preset(&name) {
+                            Ok(()) => {
+                                g.broadcast_presets();
+                                self.save(&g);
+                            }
+                            Err(e) => g.send(peer, error(e)),
                         }
                     }
                 }
@@ -273,7 +357,13 @@ impl Coordinator {
             self.save(&g);
         } else if mine(g.waiting.get(&peer)) {
             g.waiting.remove(&peer);
+            let version = g.state.layout().version;
             g.state.disconnect(peer);
+            // A remembered arrangement may have come back.
+            if g.state.layout().version != version {
+                g.broadcast();
+                self.save(&g);
+            }
         }
     }
 
@@ -307,7 +397,12 @@ impl Coordinator {
                 let _ = conn.tx.send(FromCoord::Pending);
                 g.waiting.insert(m.peer, conn);
                 if let Some(r) = g.state.pending().iter().find(|r| r.id == request) {
-                    let _ = self.requests.send(r.clone());
+                    let msg = FromCoord::JoinRequest(r.clone());
+                    for (d, c) in &g.links {
+                        if g.is_owner(*d) {
+                            let _ = c.tx.send(msg.clone());
+                        }
+                    }
                 }
             }
             JoinOutcome::Rejected(reason) => {
@@ -336,7 +431,19 @@ impl Coordinator {
     }
 }
 
+/// A [`FromCoord::Error`].
+fn error(e: impl std::fmt::Display) -> FromCoord {
+    FromCoord::Error {
+        message: e.to_string(),
+    }
+}
+
 impl Inner {
+    /// Whether `device` owns the session.
+    fn is_owner(&self, device: DeviceId) -> bool {
+        self.host == Some(device) || self.state.is_owner(device)
+    }
+
     /// Send to one online member.
     fn send(&self, device: DeviceId, msg: FromCoord) {
         if let Some(c) = self.links.get(&device) {
@@ -344,16 +451,25 @@ impl Inner {
         }
     }
 
-    /// Send `Welcome` to a new member.
+    /// Send `Welcome` to a new member, and an owner the requests waiting for it.
     fn welcome(&self, device: DeviceId) {
+        let owner = self.is_owner(device);
         self.send(
             device,
             FromCoord::Welcome {
+                session: self.state.id,
                 session_name: self.state.name.clone(),
                 members: self.state.members().to_vec(),
                 layout: self.state.layout().clone(),
+                owner,
+                presets: self.state.presets(),
             },
         );
+        if owner {
+            for r in self.state.pending() {
+                self.send(device, FromCoord::JoinRequest(r.clone()));
+            }
+        }
     }
 
     /// Push members, layout and peer addresses to every online member.
@@ -369,6 +485,14 @@ impl Inner {
             let _ = c.tx.send(FromCoord::Members(members.clone()));
             let _ = c.tx.send(FromCoord::Layout(layout.clone()));
             let _ = c.tx.send(FromCoord::Peers(peers.clone()));
+        }
+    }
+
+    /// Push the preset names to every online member.
+    fn broadcast_presets(&self) {
+        let presets = self.state.presets();
+        for c in self.links.values() {
+            let _ = c.tx.send(FromCoord::Presets(presets.clone()));
         }
     }
 }
@@ -396,6 +520,24 @@ pub fn load_session(path: &Path) -> anyhow::Result<SessionState> {
     let mut state: SessionState = serde_json::from_slice(&bytes)?;
     state.set_all_offline();
     Ok(state)
+}
+
+/// Every session persisted in `dir` (`*.json`); unreadable files are logged and skipped.
+#[must_use]
+pub fn load_sessions(dir: &Path) -> Vec<SessionState> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| {
+            load_session(&p)
+                .inspect_err(|e| warn!("ignoring {}: {e:#}", p.display()))
+                .ok()
+        })
+        .collect()
 }
 
 /// The `common-cursor/coord/1` protocol handler: serves the currently hosted coordinator, if

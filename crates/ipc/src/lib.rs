@@ -69,9 +69,9 @@ pub enum RequestBody {
     },
     /// Leave the current session.
     LeaveSession,
-    /// Create an invite ticket for the hosted session → [`ResponseBody::Ticket`].
+    /// Create an invite ticket (host, or owner of a server session) → [`ResponseBody::Ticket`].
     Invite,
-    /// Pending join requests of the hosted session → [`ResponseBody::JoinRequests`].
+    /// Pending join requests (host or owner) → [`ResponseBody::JoinRequests`].
     JoinRequests,
     /// Approve a pending join request.
     ApproveJoin {
@@ -108,6 +108,31 @@ pub enum RequestBody {
     Lock {
         /// `true` = locked.
         locked: bool,
+    },
+    /// Create a session on a `common-cursor-server` and join it as its owner. Progress arrives
+    /// like for `Join`.
+    CreateOnServer {
+        /// The server's endpoint ticket (`endpoint…`, printed by the server at startup).
+        server: String,
+        /// Session display name.
+        name: String,
+        /// Join policy.
+        policy: HostPolicy,
+    },
+    /// Save the current arrangement as a named layout preset.
+    SavePreset {
+        /// Preset name.
+        name: String,
+    },
+    /// Apply a layout preset.
+    ApplyPreset {
+        /// Preset name.
+        name: String,
+    },
+    /// Delete a layout preset.
+    DeletePreset {
+        /// Preset name.
+        name: String,
     },
     /// Turn this connection into an [`Event`] stream.
     Subscribe,
@@ -226,10 +251,14 @@ pub struct SessionInfo {
     pub name: String,
     /// This daemon hosts it.
     pub hosting: bool,
+    /// This device owns it: approves joins and creates invites (always true when hosting).
+    pub owner: bool,
     /// Members.
     pub members: Vec<Member>,
     /// Canvas.
     pub layout: Layout,
+    /// Layout preset names.
+    pub presets: Vec<String>,
 }
 
 /// A session advertised on the LAN.
