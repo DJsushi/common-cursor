@@ -14,6 +14,46 @@ How to use this file:
 
 ---
 
+## Status
+
+Orchestrator ledger. A new session reads this first, then `git log --oneline` and `git status`,
+and continues from "Next step". Update it after every agent finishes and after every commit.
+
+### M1 agents
+
+| # | Task | Model | State | Commit |
+|---|---|---|---|---|
+| 1 | Foundation: workspace, `cc-core`, `cc-ipc`, stubs, devShell | opus | done, checked | `d60938c` |
+| 4 | `cc-overlay` | sonnet | done, checked | `2b20743` |
+| 3 | `cc-platform-wayland` | opus | done, checked (in `nix develop`) | `5e9ad6e` |
+| 2 | `cc-net`, `cc-daemon`, `cli` | opus | done, full `check.sh` green (in `nix develop`) | `748433f` |
+| 5 | Integration: flake package, VMs, README, full check | sonnet | **running / unverified** | none yet |
+
+Agent budget: 5 of 5 spawned; 1 extra allowed for a cross-crate fix (unused).
+
+### Next step
+
+- Agent 5 pending. If the session died while it ran: `git status` shows its uncommitted files
+  (`flake.nix`, `README.md`, maybe small fixes). Do not respawn blindly. Review the diff, run
+  `nix develop -c scripts/check.sh`, then finish by hand or spawn one Sonnet agent with its §13
+  task plus "continue from the working tree".
+- After Agent 5: run `nix develop -c scripts/check.sh`, commit (`feat: ...`), report to the user
+  (§14 step 8): tested vs only compiled vs manual, and how to start the VMs.
+
+### Known facts and open issues
+
+- Build and `scripts/check.sh` need `nix develop` (xkbcommon via pkg-config for smithay). The flake package must provide it.
+- mDNS between two daemons on one host did not work (NixOS firewall likely drops UDP 5353). VMs must open UDP 5353 and the iroh ports, or disable the firewall.
+- Compiled only, never run: portal capture/inject (needs a human click on KDE), n0/custom relay modes, IPC peer-uid check, overlay hookup in daemon `run()`.
+- Verified on real KDE: `probe monitors`; overlay demo (3 ghosts drawn).
+- Unverified on hardware: warp coordinate space in KWin EIS, whether `Disable` re-emits `Disabled`, double pointer acceleration.
+- Overlay: no fractional scaling; click-through not checked on screen.
+- Daemon: no auto-rejoin if the coordinator drops; input between `Leave` and the next `Enter` is dropped.
+- `DeviceId` serializes as a 32-number JSON array; consider a hex string before M2 (ts-rs).
+- `ashpd` 0.14.3 needs the `screencast` feature for `remote_desktop` to compile.
+
+---
+
 ## 1. Decisions
 
 | Topic | Decision |
@@ -484,6 +524,8 @@ Orchestrator model: **Sonnet**. Its job is sequencing, short reviews and small f
 6. As each finishes: run its crate checks; fix trivial breakages yourself; otherwise `SendMessage` the agent. A contract change requested by an agent is decided by you: update `PLAN.md` §5–§9, then `SendMessage` the affected agents.
 7. Commit (if allowed). Spawn **Agent 5** (`model: sonnet`).
 8. Final: `scripts/check.sh` must pass. Report to the user: what is verified by tests, what is only compiled, what needs manual testing, and how to start the VMs.
+
+Keep the "Status" section at the top of this file current after every agent report and commit.
 
 Budget guards: at most 5 spawned agents for M1, plus at most 1 extra for a cross-crate fix. Never paste
 `PLAN.md` into briefs; point at sections. Ask agents for short reports.
